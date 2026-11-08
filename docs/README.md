@@ -11,6 +11,7 @@ Specter は Ghostty v1.4.0（MIT）を改名したターミナルで、公式の
 | [03-agents-mcp.md](03-agents-mcp.md) | 子の Claude Code を分割ペインに起動する specter-agents MCP の仕組み、調整できる値、試験の手順 |
 | [04-troubleshooting.md](04-troubleshooting.md) | 今回つまずいた点と直し方 |
 | [05-open-items.md](05-open-items.md) | 未実装の設計案と、まだ確かめていないこと |
+| [06-notifications.md](06-notifications.md) | Claude Code の完了通知をクリックして、そのペインにフォーカスさせる仕組み |
 
 ## 場所の一覧
 
