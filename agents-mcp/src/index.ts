@@ -2,7 +2,7 @@
 // specter-agents: Specter の分割ペインに子の Claude Code を起動し、親子ツリーを扱う MCP サーバー。
 //
 // 仕組み
-// - 自分の特定: MCP プロセスの祖先から claude のプロセスを探し、~/.claude/sessions/<pid>.json
+// - 自分の特定: MCP プロセスの祖先から claude のプロセスを探し、~/.claude/sessions/<pid>.json（cam のプロファイルなら ~/.cam/profiles/*/sessions）
 //   （名前・セッションID・状態）と、そのプロセスの tty を得る。tty から Specter のターミナルを引く。
 // - 分割: Specter の AppleScript（split ... direction down/right with configuration）。
 // - ツリー: ~/.specter/agents.json に親子関係を記録する（Specter は分割の木構造を外に出さないため）。
@@ -28,6 +28,10 @@ const REGISTRY = join(STATE_DIR, "agents.json");
 const LOCK_DIR = join(STATE_DIR, "agents.lock");
 const RUN_DIR = join(STATE_DIR, "run");
 const SESSIONS_DIR = join(HOME, ".claude", "sessions");
+// cam（~/.cam/bin/cam）のプロファイルで起動したセッションは ~/.cam/profiles/<名前>/sessions に置かれる。
+// projects は各プロファイルから ~/.claude/projects へのリンクなので、会話記録は1か所で足りる。
+const CAM_PROFILES_DIR = join(HOME, ".cam", "profiles");
+const CAM_BIN = join(HOME, ".cam", "bin", "cam");
 const PROJECTS_DIR = join(HOME, ".claude", "projects");
 const MAX_DEPTH = Number(process.env.SPECTER_AGENTS_MAX_DEPTH ?? 3);
 const MAX_CHILDREN = Number(process.env.SPECTER_AGENTS_MAX_CHILDREN ?? 4);
@@ -37,6 +41,8 @@ const SCRUB_ENV = [
   "CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
   "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ATTENDED",
   "CLAUDE_CODE_EXECPATH", "CODEX_COMPANION_SESSION_ID", "CLAUDE_EFFORT",
+  // 親のアカウントを引き継がないように消す。cam auto が選んだコマンドが自分で付け直す。
+  "CLAUDE_CONFIG_DIR",
 ];
 
 const PERMISSION_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] as const;
@@ -139,23 +145,39 @@ function withRegistry<T>(fn: (reg: Registry) => T): T {
 
 // ---------- Claude Code のセッション ----------
 
+/** ~/.claude/sessions と、cam の各プロファイルの sessions。 */
+function sessionDirs(): string[] {
+  const dirs = [SESSIONS_DIR];
+  if (existsSync(CAM_PROFILES_DIR)) {
+    for (const p of readdirSync(CAM_PROFILES_DIR)) {
+      const d = join(CAM_PROFILES_DIR, p, "sessions");
+      if (existsSync(d)) dirs.push(d);
+    }
+  }
+  return dirs.filter((d) => existsSync(d));
+}
+
 function readSessions(): Map<string, SessionInfo> {
   const map = new Map<string, SessionInfo>();
-  if (!existsSync(SESSIONS_DIR)) return map;
-  for (const f of readdirSync(SESSIONS_DIR)) {
-    if (!/^\d+\.json$/.test(f)) continue;
-    try {
-      const s = JSON.parse(readFileSync(join(SESSIONS_DIR, f), "utf8")) as SessionInfo;
-      if (s.sessionId && pidAlive(s.pid)) map.set(s.sessionId, s);
-    } catch {}
+  for (const dir of sessionDirs()) {
+    for (const f of readdirSync(dir)) {
+      if (!/^\d+\.json$/.test(f)) continue;
+      try {
+        const s = JSON.parse(readFileSync(join(dir, f), "utf8")) as SessionInfo;
+        if (s.sessionId && pidAlive(s.pid)) map.set(s.sessionId, s);
+      } catch {}
+    }
   }
   return map;
 }
 
 function sessionByPid(pid: number): SessionInfo | null {
-  const p = join(SESSIONS_DIR, `${pid}.json`);
-  if (!existsSync(p)) return null;
-  try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; }
+  for (const dir of sessionDirs()) {
+    const p = join(dir, `${pid}.json`);
+    if (!existsSync(p)) continue;
+    try { return JSON.parse(readFileSync(p, "utf8")); } catch {}
+  }
+  return null;
 }
 
 /** この MCP を起動した claude のプロセスを祖先からたどって探す。 */
@@ -422,8 +444,10 @@ function spawnChild(self: Self, a: {
 
   const unset = SCRUB_ENV.map((v) => `-u ${v}`).join(" ");
   const modelArg = a.model ? ` --model ${safeName(a.model)}` : "";
+  // 子は cam auto で、5時間枠の使用率がいちばん低いアカウントで起動する。cam が無ければ claude。
+  const launcher = existsSync(CAM_BIN) ? `${CAM_BIN} auto` : "claude";
   const inner = `exec env ${unset} SPECTER_AGENT_SESSION=${sessionId} SPECTER_AGENT_PARENT=${me.sessionId} `
-    + `claude --name ${name} --session-id ${sessionId} --permission-mode ${mode}${modelArg} `
+    + `${launcher} --name ${name} --session-id ${sessionId} --permission-mode ${mode}${modelArg} `
     + `--append-system-prompt "$(cat ${sysFile})" "$(cat ${promptFile})"`;
   const command = `/bin/zsh -lc '${inner}'`;
 
