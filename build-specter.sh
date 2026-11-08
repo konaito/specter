@@ -18,6 +18,12 @@ cp -R "$SRC" "$OUT"
 
 # Xcode が CFBundleName を PRODUCT_NAME（Ghostty）で上書きするので、後から直す
 /usr/libexec/PlistBuddy -c "Set :CFBundleName Specter" "$OUT/Contents/Info.plist"
+
+# アプリアイコンを色反転版（macos/Specter.icns）にする。
+# CFBundleIconName があると Assets.car 内の元アイコンが優先されるので消す。
+cp macos/Specter.icns "$OUT/Contents/Resources/Ghostty.icns"
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$OUT/Contents/Info.plist" 2>/dev/null || true
+
 codesign --force --sign - --preserve-metadata=entitlements,requirements,flags,runtime "$OUT"
 
 for k in CFBundleIdentifier CFBundleName CFBundleDisplayName; do
