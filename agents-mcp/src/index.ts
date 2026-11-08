@@ -29,7 +29,7 @@ const LOCK_DIR = join(STATE_DIR, "agents.lock");
 const RUN_DIR = join(STATE_DIR, "run");
 const SESSIONS_DIR = join(HOME, ".claude", "sessions");
 const PROJECTS_DIR = join(HOME, ".claude", "projects");
-const MAX_DEPTH = Number(process.env.SPECTER_AGENTS_MAX_DEPTH ?? 3);
+const MAX_DEPTH = Number(process.env.SPECTER_AGENTS_MAX_DEPTH ?? 2);
 const MAX_CHILDREN = Number(process.env.SPECTER_AGENTS_MAX_CHILDREN ?? 4);
 
 // 子に引き継ぐと、子が「親の中の子セッション」とみなされて一覧に出ず会話記録も残らない変数。
