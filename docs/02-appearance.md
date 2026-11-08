@@ -34,13 +34,29 @@ macOS が割り当てたアイコンは、`NSWorkspace.shared.icon(forFile:)` �
 
 配色は `~/.config/specter/config.ghostty` で決める。公式 Ghostty の `~/.config/ghostty/config` とは別のファイルなので、片方を変えてももう片方には影響しない。
 
-今の設定は次のとおり。
+配色の設定は次のとおり。
 
 ```
 theme = GitHub Light Default
 ```
 
 背景は `#ffffff`、文字は `#1f2328` になる。
+
+## 公式 Ghostty から移した設定
+
+2026-11-08 に、公式 Ghostty の2つの設定ファイルの中身を `~/.config/specter/config.ghostty` に写した。
+
+- `~/.config/ghostty/config` から、フォント（Moralerspace Neon、14）、ペイン移動のキー4つ、`term = xterm-256color`
+- `~/Library/Application Support/com.mitchellh.ghostty/config` から、`clipboard-paste-protection = false`、ペイン移動のキー2つ、`super+l` の下への分割、`cmd+shift+d` と `cmd+enter` の解除
+
+写したあとに、公式と Specter の `+show-config` を比べた。配色の行を除くと、違いは `auto-update-channel` の1行だけだった。Specter は自動更新を止めているので、この違いは影響しない。
+
+今後、公式の設定を変えても Specter には写らない。両方に効かせたい設定は、両方のファイルに書く。比べるときは次を使う。
+
+```sh
+diff <(/Applications/Ghostty.app/Contents/MacOS/ghostty +show-config) \
+     <(~/Applications/Specter.app/Contents/MacOS/ghostty +show-config)
+```
 
 ### 変える
 
