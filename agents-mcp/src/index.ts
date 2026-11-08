@@ -29,7 +29,7 @@ const LOCK_DIR = join(STATE_DIR, "agents.lock");
 const RUN_DIR = join(STATE_DIR, "run");
 const SESSIONS_DIR = join(HOME, ".claude", "sessions");
 const PROJECTS_DIR = join(HOME, ".claude", "projects");
-const MAX_DEPTH = Number(process.env.SPECTER_AGENTS_MAX_DEPTH ?? 2);
+const MAX_DEPTH = Number(process.env.SPECTER_AGENTS_MAX_DEPTH ?? 3);
 const MAX_CHILDREN = Number(process.env.SPECTER_AGENTS_MAX_CHILDREN ?? 4);
 
 // 子に引き継ぐと、子が「親の中の子セッション」とみなされて一覧に出ず会話記録も残らない変数。
@@ -508,10 +508,13 @@ function fail(e: unknown) {
 const IN_SPECTER = inSpecterEnv();
 
 const INSTRUCTIONS_SPECTER = `このセッションは Specter（Ghostty の改名版ターミナル）の中で動いている。
-- サブエージェントに仕事を分けるときは、Agent ツールではなく spawn_child を使う。子は分割ペインに Claude Code として起動し、人から見える。最初の子は自分の下、2人目以降は直前の子の右に並ぶ。
-- 子への追加の指示、子からの報告は SendMessage で行う。子の宛先は spawn_child が返す名前。
-- 作業を分ける前に whoami で自分の深さと子の数の上限を確かめる。子の様子は list_tree と inspect_agent で見る。終わった子は close_child で閉じる。
-- 分けるのは互いに独立した仕事だけにする。小さい調べ物や数回のツール呼び出しで済む仕事は自分でやる。`;
+- 依頼を受けたら、作業を始める前に、仕事を単位に分けて依存関係を書き出す。そのうえで子を作るかを決め、1行で人に伝える（例:「データ更新は自分、ブレンド実験とレーティング実験を子2人に任せる」「全部が直列なので自分でやる」）。
+- 子を作る合図: 「いっぱい」「全部」「できること」のような広い依頼。互いに独立した改善案や実験が2つ以上ある。学習やビルドの長い待ちの間に、別の独立した仕事がある。
+- 自分でやる合図: 数回のツール呼び出しで終わる。前の結果が次の入力になる。判断の一貫性が大事で、文脈を分けると質が落ちる。
+- 子を作るときは、ToolSearch で select:mcp__specter-agents__spawn_child,mcp__specter-agents__whoami を読み込み、Agent ツールではなく spawn_child を使う。子は分割ペインに Claude Code として起動し、人から見える。最初の子は自分の下、2人目以降は直前の子の右に並ぶ。
+- リポジトリを書き換える子には、git worktree で別のブランチと作業ディレクトリを作り、spawn_child の cwd に渡す。データの準備など全員の前提になる仕事は、子を作る前に自分で済ませる。
+- 重い計算（学習など）を同時に2つ以上走らせない。
+- 作業を分ける前に whoami で自分の深さと子の数の上限を確かめる。子への追加の指示と子からの報告は SendMessage で行い、宛先は spawn_child が返す名前を使う。子の様子は list_tree と inspect_agent で見る。終わった子は close_child で閉じる。`;
 
 const INSTRUCTIONS_OUTSIDE = "このセッションは Specter の外で動いているので、specter-agents のツールは使えない。";
 
