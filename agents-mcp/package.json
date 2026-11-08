@@ -1,0 +1,19 @@
+{
+  "name": "specter-agents-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Specter の分割ペインに子の Claude Code を起動し、親子ツリーを扱う MCP サーバー",
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "typescript": "^7.0.2"
+  }
+}
