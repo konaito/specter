@@ -227,10 +227,13 @@ function specterRunning(): boolean {
 type Term = { id: string; tty: string; title: string };
 
 function specterTerminals(): Term[] {
-  const out = osa(`tell application id "${BUNDLE_ID}"
+  // tell の中の tab は Specter の「タブ」クラスと解釈されるので、区切り文字は tell の外で作る
+  const out = osa(`set TB to character id 9
+set LF to character id 10
+tell application id "${BUNDLE_ID}"
   set acc to ""
   repeat with t in every terminal
-    set acc to acc & (id of t) & tab & (tty of t) & tab & (name of t) & linefeed
+    set acc to acc & (id of t) & TB & (tty of t) & TB & (name of t) & LF
   end repeat
   return acc
 end tell`);
@@ -424,13 +427,14 @@ function spawnChild(self: Self, a: {
     + `--append-system-prompt "$(cat ${sysFile})" "$(cat ${promptFile})"`;
   const command = `/bin/zsh -lc '${inner}'`;
 
-  const out = osa(`tell application id "${BUNDLE_ID}"
+  const out = osa(`set TB to character id 9
+tell application id "${BUNDLE_ID}"
   set t to first terminal whose id is ${asStr(anchor.terminalId)}
   set cfg to new surface configuration
   set initial working directory of cfg to ${asStr(cwd)}
   set command of cfg to ${asStr(command)}
   set c to split t direction ${direction} with configuration cfg
-  return (id of c) & tab & (tty of c)
+  return (id of c) & TB & (tty of c)
 end tell`);
   const [terminalId, tty] = out.split("\t");
 
