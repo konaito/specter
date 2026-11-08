@@ -40,3 +40,4 @@ git -C ~/Documents/specter show bb75709:agents-mcp/CLAUDE.specter.md
 - 公式 Ghostty の中のセッションで、specter-agents のツールが出ないか。確かめたのは、MCP に直接つないで tools/list が空になることだけ
 - Dock に出ているアイコンが反転版か
 - upstream の新しいタグへの rebase。手順は書いたが、まだ試していない
+- 改名していない識別子のうち、公式 Ghostty と共有になりうるもの。選択範囲用のペーストボード `com.mitchellh.ghostty.selection`（`macos/Sources/Helpers/Extensions/NSPasteboard+Extension.swift`）と、ドラッグ用の型 `com.mitchellh.ghosttySurfaceId`（`macos/Ghostty-Info.plist`）。両方を同時に使ったときに、選択範囲が混ざるかは試していない

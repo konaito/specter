@@ -73,6 +73,6 @@ git rebase --onto <新しいタグ> v1.4.0 specter
 
 競合したら、上の「改名で変えた箇所」の表を見て直す。直したあとは次を確かめる。
 
-- `grep -rnF "com.mitchellh.ghostty" src macos/Sources macos/*.plist macos/Ghostty.xcodeproj/project.pbxproj` で、残りがテスト・GTK 用・説明文だけか
+- 上の「改名で変えた箇所」の表の各行が、新しい版でも変わったままか。`grep -rnF "com.mitchellh.ghostty"` を打つと、アプリの中だけで使う通知名や識別子が40か所以上出る。これらは改名していないので、出ても問題ない
 - `build.zig.zon` の `minimum_zig_version` が、手元の `zig version` 以下か
 - `~/Applications/Specter.app/Contents/MacOS/ghostty +show-config` が `~/.config/specter/config.ghostty` を読んでいるか
