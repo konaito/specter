@@ -18,17 +18,21 @@ Ghostty 本体には手を入れていない。Claude Code の Stop hook が、c
 
 ## 置き場所
 
+スキル `pane-notify` にまとめた。terminal-notifier は 2026-11-08 にアンインストールした。
+
 | もの | 場所 |
 |---|---|
-| hook のスクリプト | `~/.claude/hooks/notify-done.sh` |
-| 登録 | `~/.claude/settings.json` の `hooks.Stop` の `CC_PID=$PPID /Users/konaito/.claude/hooks/notify-done.sh # notify-done` |
+| スキル | `~/.agents/skills/pane-notify/SKILL.md`（`~/.claude/skills/pane-notify` から相対リンク） |
+| 通知を出す | `~/.agents/skills/pane-notify/scripts/notify.sh [-t タイトル] 本文` |
+| Stop hook | `~/.agents/skills/pane-notify/scripts/stop-hook.sh`。`~/.claude/settings.json` の `hooks.Stop` に `CC_PID=$PPID $HOME/.agents/skills/pane-notify/scripts/stop-hook.sh # pane-notify` で登録 |
 
-スクリプトは次の順に動く。
+`notify.sh` は次の順に動く。
 
-1. `claude -p` などの非対話の実行なら、何もしない
-2. 最後の発言の先頭200バイトを本文にし、作業ディレクトリの名前をタイトルにする
-3. `TERM_PROGRAM` が `ghostty` なら、claude のプロセスの tty に OSC 777 を書く。制御文字は消し、タイトルの `;` は空白にする
-4. それ以外のターミナルでは、terminal-notifier で通知する。この通知はアプリを前に出すだけで、ペインまではフォーカスしない
+1. 祖先のプロセスから claude を探し、その tty を送り先にする。`--tty` で別のペインも指定できる
+2. `TERM_PROGRAM` が `ghostty` なら、その tty に OSC 777 を書く。制御文字は消し、タイトルの `;` は空白にする
+3. それ以外のターミナルでは、`osascript` の display notification で出す。この通知はペインにもアプリにもひも付かない
+
+`stop-hook.sh` は、最後の発言の先頭を本文にして `notify.sh` を呼ぶ。`claude -p` などの非対話の実行では通知しない。
 
 ## 通知が出ないとき
 
@@ -37,7 +41,7 @@ Ghostty と Specter は、macOS の通知の許可が無いと、エラーを出
 手で試すときは、試したいペインの tty に直接書く。
 
 ```sh
-printf '\033]777;notify;%s;%s\007' "テスト" "クリックでこのペインに移る" > /dev/ttys003
+~/.agents/skills/pane-notify/scripts/notify.sh --tty /dev/ttys003 -t テスト "クリックでこのペインに移る"
 ```
 
 自分が見ているペインに送ると、通知は出ない。別のペインの tty を使う。
