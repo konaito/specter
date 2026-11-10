@@ -342,6 +342,10 @@ extension Ghostty.Notification {
     /// Used to pass a configuration along when creating a new tab/window/split.
     static let NewSurfaceConfigKey = "com.mitchellh.ghostty.newSurfaceConfig"
 
+    /// Bool in the userInfo of `ghosttyNewSplit`. When true the new split wraps the whole
+    /// split tree (new_split_root) instead of splitting the focused surface.
+    static let NewSplitAtRootKey = "com.mitchellh.ghostty.newSplitAtRoot"
+
     /// Posted when a new split is requested. The sending object will be the surface that had focus. The
     /// userdata has one key "direction" with the direction to split to.
     static let ghosttyNewSplit = Notification.Name("com.mitchellh.ghostty.newSplit")
