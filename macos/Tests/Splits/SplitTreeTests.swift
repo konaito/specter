@@ -666,6 +666,77 @@ struct SplitTreeTests {
         #expect(approx(frames[c.id]!.height, 420))
     }
 
+    /// v(P, h(c1, v(c2, h(g2, g3)))) with P at 30%, c2 at 40% of its column and g2:g3 at
+    /// 1:3. Closing c1 puts v(c2, ...) directly under the vertical root, so P, c2 and the
+    /// g row join one vertical run and get a third of the height each. The 1:3 ratio of
+    /// the horizontal split inside that run is kept.
+    @Test func removingEqualizedRebalancesMergedOtherDirectionRun() throws {
+        let p = MockView()
+        let c1 = MockView()
+        let c2 = MockView()
+        let g2 = MockView()
+        let g3 = MockView()
+        let tree = SplitTree<MockView>(
+            root: vSplit(0.3, .leaf(view: p),
+                         hSplit(0.5, .leaf(view: c1),
+                                vSplit(0.4, .leaf(view: c2),
+                                       hSplit(0.25, .leaf(view: g2), .leaf(view: g3))))),
+            zoomed: nil)
+
+        let frames = spatialFrames(tree.removingEqualized(.leaf(view: c1)))
+        #expect(frames[c1.id] == nil)
+        #expect(approx(frames[p.id]!.height, 200))
+        #expect(approx(frames[c2.id]!.height, 200))
+        #expect(approx(frames[c2.id]!.minY, 200))
+        #expect(approx(frames[g2.id]!.height, 200))
+        #expect(approx(frames[g2.id]!.minY, 400))
+        #expect(approx(frames[c2.id]!.width, 900))
+        #expect(approx(frames[g2.id]!.width, 225))
+        #expect(approx(frames[g3.id]!.width, 675))
+
+        // The same in the other direction: h(A, v(B, h(C, D))) minus B gives 1:1:1 columns.
+        let a = MockView()
+        let b = MockView()
+        let c = MockView()
+        let d = MockView()
+        let columns = SplitTree<MockView>(
+            root: hSplit(0.5, .leaf(view: a),
+                         vSplit(0.5, .leaf(view: b), hSplit(0.5, .leaf(view: c), .leaf(view: d)))),
+            zoomed: nil)
+        let columnFrames = spatialFrames(columns.removingEqualized(.leaf(view: b)))
+        for view in [a, c, d] {
+            #expect(approx(columnFrames[view.id]!.width, 300))
+        }
+        #expect(approx(columnFrames[d.id]!.minX, 600))
+    }
+
+    /// When the sibling is a split in the other direction but does not join a run in that
+    /// direction (it ends up at the root, or under a split in the closed pane's direction),
+    /// the ratio inside the sibling is kept.
+    @Test func removingEqualizedKeepsUnmergedSiblingRatios() throws {
+        let a = MockView()
+        let b = MockView()
+        let c = MockView()
+        let atRoot = SplitTree<MockView>(
+            root: hSplit(0.5, .leaf(view: a), vSplit(0.3, .leaf(view: b), .leaf(view: c))),
+            zoomed: nil)
+        let rootFrames = spatialFrames(atRoot.removingEqualized(.leaf(view: a)))
+        #expect(approx(rootFrames[b.id]!.height, 180))
+        #expect(approx(rootFrames[c.id]!.height, 420))
+
+        let x = MockView()
+        let underSame = SplitTree<MockView>(
+            root: vSplit(0.6, .leaf(view: x),
+                         hSplit(0.2, .leaf(view: MockView()),
+                                hSplit(0.5, .leaf(view: a), vSplit(0.3, .leaf(view: b), .leaf(view: c))))),
+            zoomed: nil)
+        let underFrames = spatialFrames(underSame.removingEqualized(.leaf(view: a)))
+        #expect(approx(underFrames[x.id]!.height, 360))
+        #expect(approx(underFrames[b.id]!.height, 240 * 0.3))
+        #expect(approx(underFrames[c.id]!.height, 240 * 0.7))
+        #expect(approx(underFrames[b.id]!.width, 450))
+    }
+
     /// Closing a whole column (a vertical split) out of three equal columns gives the
     /// remaining two columns half each.
     @Test func removingEqualizedSplitNode() throws {

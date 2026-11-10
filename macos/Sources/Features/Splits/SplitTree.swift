@@ -275,9 +275,15 @@ extension SplitTree {
     /// the sibling takes the place of that split. Starting from that position, this walks
     /// toward the root for as long as the splits have direction `D`, and applies
     /// `Node.equalizingSegments(along:)` to the topmost node of that run. If the sibling
-    /// is itself a `D` split it is part of the run. Splits in the other direction, and
-    /// everything inside them, keep their ratios, and so does everything outside the run.
+    /// is itself a `D` split it is part of the run.
     ///
+    /// If the sibling is a split in the other direction `D'` and the split directly above
+    /// its new position is also `D'`, the sibling's panes have joined that `D'` run (for
+    /// example `v(P, h(A, v(B, C)))` minus `A` gives `v(P, v(B, C))`). That `D'` run is
+    /// rebalanced the same way, so `P`, `B` and `C` get a third each. If the split above
+    /// is not `D'`, the ratios inside the sibling are kept.
+    ///
+    /// Any other split, and everything outside the rebalanced runs, keeps its ratio.
     /// The zoomed state follows the same rule as `removing(_:)`.
     func removingEqualized(_ target: Node) -> Self {
         guard let root,
@@ -290,31 +296,48 @@ extension SplitTree {
 
         // The split directly above `target` is at depth `path.count - 1`. Its sibling
         // moves into that position, and the paths above it do not change.
-        let parentDepth = path.path.count - 1
-        guard case .split(let parentSplit) = root.node(at: prefix(parentDepth)) else {
+        let siblingDepth = path.path.count - 1
+        guard case .split(let parentSplit) = root.node(at: prefix(siblingDepth)) else {
             return removing(target)
         }
         let direction = parentSplit.direction
 
         let removed = removing(target)
-        guard let newRoot = removed.root else { return removed }
+        guard var newRoot = removed.root else { return removed }
 
-        var top = parentDepth
-        var depth = parentDepth - 1
-        while depth >= 0,
-              case .split(let split) = newRoot.node(at: prefix(depth)),
-              split.direction == direction {
-            top = depth
-            depth -= 1
+        // Rebalance the run of `direction` splits that contains the node at `depth`,
+        // walking toward the root from `depth - 1` for as long as the splits have
+        // that direction.
+        func equalizeRun(from depth: Int, along direction: Direction) {
+            var top = depth
+            var current = depth - 1
+            while current >= 0,
+                  case .split(let split) = newRoot.node(at: prefix(current)),
+                  split.direction == direction {
+                top = current
+                current -= 1
+            }
+
+            guard let topNode = newRoot.node(at: prefix(top)),
+                  let replaced = try? newRoot.replacingNode(
+                    at: prefix(top),
+                    with: topNode.equalizingSegments(along: direction))
+            else { return }
+            newRoot = replaced
         }
 
-        guard let topNode = newRoot.node(at: prefix(top)),
-              let equalizedRoot = try? newRoot.replacingNode(
-                at: prefix(top),
-                with: topNode.equalizingSegments(along: direction))
-        else { return removed }
+        equalizeRun(from: siblingDepth, along: direction)
 
-        return .init(root: equalizedRoot, zoomed: removed.zoomed)
+        // The sibling's splits joined a run in the other direction above it.
+        if siblingDepth > 0,
+           case .split(let sibling) = newRoot.node(at: prefix(siblingDepth)),
+           sibling.direction != direction,
+           case .split(let above) = newRoot.node(at: prefix(siblingDepth - 1)),
+           above.direction == sibling.direction {
+            equalizeRun(from: siblingDepth - 1, along: sibling.direction)
+        }
+
+        return .init(root: newRoot, zoomed: removed.zoomed)
     }
 
     /// Replace a node in the tree with a new node.
