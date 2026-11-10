@@ -84,6 +84,14 @@ struct SplitTree<ViewType: NSView & Codable & Identifiable> {
         case right
         case down
         case up
+
+        /// The direction of the split that a new view in this direction creates.
+        var splitDirection: Direction {
+            switch self {
+            case .left, .right: .horizontal
+            case .up, .down: .vertical
+            }
+        }
     }
 
     /// The direction that focus can move from a node.
@@ -184,6 +192,52 @@ extension SplitTree {
         return .init(
             root: newRoot.equalizingSegments(along: splitDirection),
             zoomed: nil)
+    }
+
+    /// Insert a new view like `inserting(view:at:direction:)`, then rebalance the panes
+    /// that line up with the new split so that they all get the same share. Used by
+    /// `new_split` so that splitting twice to the right gives 1:1:1 instead of 2:1:1.
+    ///
+    /// See `equalizingSegments(around:along:)` for which splits are rebalanced.
+    func insertingEqualized(view: ViewType, at: ViewType, direction: NewDirection) throws -> Self {
+        try inserting(view: view, at: at, direction: direction)
+            .equalizingSegments(around: view, along: direction.splitDirection)
+    }
+
+    /// Rebalance the run of `direction` splits that contains `view`.
+    ///
+    /// Starting from the split directly above `view`, this walks toward the root for as
+    /// long as the splits have the given direction, and stops below the first split in
+    /// the other direction (or at the root). `Node.equalizingSegments(along:)` is then
+    /// applied to the topmost split of that run. Splits in the other direction, and
+    /// everything inside them, keep their ratios, and so does everything outside the run.
+    ///
+    /// If the split directly above `view` is not in `direction` (or `view` is not in the
+    /// tree), the tree is returned unchanged.
+    func equalizingSegments(around view: ViewType, along direction: Direction) -> Self {
+        guard let root, let path = root.path(to: .leaf(view: view)) else { return self }
+
+        // The node at depth `d` is the one reached by following the first `d` components
+        // of `path`, so the split directly above `view` is at depth `path.count - 1`.
+        func prefix(_ depth: Int) -> Path { .init(path: Array(path.path.prefix(depth))) }
+
+        var top: Int?
+        var depth = path.path.count - 1
+        while depth >= 0,
+              case .split(let split) = root.node(at: prefix(depth)),
+              split.direction == direction {
+            top = depth
+            depth -= 1
+        }
+
+        guard let top,
+              let topNode = root.node(at: prefix(top)),
+              let newRoot = try? root.replacingNode(
+                at: prefix(top),
+                with: topNode.equalizingSegments(along: direction))
+        else { return self }
+
+        return .init(root: newRoot, zoomed: zoomed)
     }
 
     /// Find a node containing a view with the specified ID.

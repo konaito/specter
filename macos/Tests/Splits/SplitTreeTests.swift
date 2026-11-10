@@ -347,6 +347,209 @@ struct SplitTreeTests {
         #expect(!result.isZoomed)
     }
 
+    // MARK: - Inserting Equalized
+
+    /// Returns the bounds of each view laid out in a 900x600 area, with y growing
+    /// downward and the top (left) side of a vertical split getting `ratio` of the
+    /// height, the same as the real split view.
+    private func spatialFrames(_ tree: SplitTree<MockView>) -> [UUID: CGRect] {
+        guard let root = tree.root else { return [:] }
+        let spatial = root.spatial(within: CGSize(width: 900, height: 600))
+        var result: [UUID: CGRect] = [:]
+        for slot in spatial.slots {
+            if case .leaf(let view) = slot.node { result[view.id] = slot.bounds }
+        }
+        return result
+    }
+
+    /// Splitting right twice with plain `inserting` gives 2:1:1, and rebalancing the run
+    /// around the new view turns that into 1:1:1.
+    @Test func equalizingSegmentsTurnsTwoOneOneIntoEqualThirds() throws {
+        let view1 = MockView()
+        let view2 = MockView()
+        let view3 = MockView()
+        var tree = SplitTree<MockView>(view: view1)
+        tree = try tree.inserting(view: view2, at: view1, direction: .right)
+        tree = try tree.inserting(view: view3, at: view2, direction: .right)
+
+        var frames = spatialFrames(tree)
+        #expect(approx(frames[view1.id]!.width, 450))
+        #expect(approx(frames[view2.id]!.width, 225))
+        #expect(approx(frames[view3.id]!.width, 225))
+
+        tree = tree.equalizingSegments(around: view3, along: .horizontal)
+        frames = spatialFrames(tree)
+        #expect(approx(frames[view1.id]!.width, 300))
+        #expect(approx(frames[view2.id]!.width, 300))
+        #expect(approx(frames[view2.id]!.minX, 300))
+        #expect(approx(frames[view3.id]!.width, 300))
+        #expect(approx(frames[view3.id]!.minX, 600))
+    }
+
+    @Test func insertingEqualizedRightAndDownGiveEqualShares() throws {
+        let view1 = MockView()
+        let view2 = MockView()
+        let view3 = MockView()
+        var tree = SplitTree<MockView>(view: view1)
+        tree = try tree.insertingEqualized(view: view2, at: view1, direction: .right)
+        tree = try tree.insertingEqualized(view: view3, at: view2, direction: .right)
+        var frames = spatialFrames(tree)
+        for view in [view1, view2, view3] {
+            #expect(approx(frames[view.id]!.width, 300))
+            #expect(approx(frames[view.id]!.height, 600))
+        }
+
+        let row1 = MockView()
+        let row2 = MockView()
+        let row3 = MockView()
+        tree = SplitTree<MockView>(view: row1)
+        tree = try tree.insertingEqualized(view: row2, at: row1, direction: .down)
+        tree = try tree.insertingEqualized(view: row3, at: row2, direction: .down)
+        frames = spatialFrames(tree)
+        for view in [row1, row2, row3] {
+            #expect(approx(frames[view.id]!.height, 200))
+            #expect(approx(frames[view.id]!.width, 900))
+        }
+        #expect(approx(frames[row3.id]!.minY, 400))
+    }
+
+    /// Splitting left or up from the first pane also rebalances the whole run.
+    @Test func insertingEqualizedLeftAndUp() throws {
+        let view1 = MockView()
+        let view2 = MockView()
+        let view3 = MockView()
+        var tree = SplitTree<MockView>(view: view1)
+        tree = try tree.insertingEqualized(view: view2, at: view1, direction: .right)
+        tree = try tree.insertingEqualized(view: view3, at: view1, direction: .left)
+        let frames = spatialFrames(tree)
+        #expect(approx(frames[view3.id]!.minX, 0))
+        #expect(approx(frames[view1.id]!.minX, 300))
+        #expect(approx(frames[view2.id]!.minX, 600))
+        for view in [view1, view2, view3] {
+            #expect(approx(frames[view.id]!.width, 300))
+        }
+
+        let a = MockView()
+        let b = MockView()
+        let c = MockView()
+        tree = SplitTree<MockView>(view: a)
+        tree = try tree.insertingEqualized(view: b, at: a, direction: .up)
+        tree = try tree.insertingEqualized(view: c, at: b, direction: .up)
+        let rows = spatialFrames(tree)
+        for view in [a, b, c] {
+            #expect(approx(rows[view.id]!.height, 200))
+        }
+    }
+
+    /// A parent pane on top and a row of three children below it. Splitting a child to
+    /// the right gives the row four equal columns, and the height between the parent and
+    /// the row, plus the ratio inside a column that is split top/bottom, are kept.
+    @Test func insertingEqualizedKeepsOtherDirectionRatios() throws {
+        let parent = MockView()
+        let child1 = MockView()
+        let child2 = MockView()
+        let child2b = MockView()
+        let child3 = MockView()
+        let child4 = MockView()
+
+        var tree = SplitTree<MockView>(view: parent)
+        tree = try tree.inserting(view: child1, at: parent, direction: .down)
+        tree = try tree.inserting(view: child2, at: child1, direction: .right)
+        tree = try tree.inserting(view: child3, at: child2, direction: .right)
+        tree = try tree.inserting(view: child2b, at: child2, direction: .down)
+        tree = try tree.replacing(node: tree.root!, with: tree.root!.resizing(to: 0.3))
+        let column = tree.root!.node(view: child2)!
+        let columnPath = tree.root!.path(to: column)!
+        let columnSplit = tree.root!.node(at: .init(path: Array(columnPath.path.dropLast())))!
+        tree = try tree.replacing(node: columnSplit, with: columnSplit.resizing(to: 0.25))
+
+        tree = try tree.insertingEqualized(view: child4, at: child3, direction: .right)
+
+        let frames = spatialFrames(tree)
+        // The parent keeps 30% of the height and the full width.
+        #expect(approx(frames[parent.id]!.height, 180))
+        #expect(approx(frames[parent.id]!.width, 900))
+        // The row has four equal columns; the split column counts as one.
+        for view in [child1, child2, child3, child4] {
+            #expect(approx(frames[view.id]!.width, 225))
+        }
+        #expect(approx(frames[child2b.id]!.width, 225))
+        #expect(approx(frames[child4.id]!.minX, 675))
+        // The column keeps its 1:3 top/bottom ratio inside the 420pt-high row.
+        #expect(approx(frames[child2.id]!.height, 105))
+        #expect(approx(frames[child2b.id]!.height, 315))
+
+        guard case .split(let rootSplit) = tree.root else {
+            Issue.record("unexpected node type")
+            return
+        }
+        #expect(rootSplit.direction == .vertical)
+        #expect(abs(rootSplit.ratio - 0.3) < 0.001)
+    }
+
+    /// left | (top / (x | y)) with a 0.7 outer ratio. Splitting y to the right only
+    /// rebalances the inner row, because the walk toward the root stops at the
+    /// top/bottom split; the outer left/right split keeps its ratio.
+    @Test func insertingEqualizedStopsAtOtherDirection() throws {
+        let left = MockView()
+        let top = MockView()
+        let x = MockView()
+        let y = MockView()
+        let z = MockView()
+
+        var tree = SplitTree<MockView>(view: left)
+        tree = try tree.inserting(view: top, at: left, direction: .right)
+        tree = try tree.inserting(view: x, at: top, direction: .down)
+        tree = try tree.inserting(view: y, at: x, direction: .right)
+        tree = try tree.replacing(node: tree.root!, with: tree.root!.resizing(to: 0.7))
+        let rightColumn = tree.root!.node(view: top)!
+        let rightPath = tree.root!.path(to: rightColumn)!
+        let stack = tree.root!.node(at: .init(path: Array(rightPath.path.dropLast())))!
+        tree = try tree.replacing(node: stack, with: stack.resizing(to: 0.4))
+
+        tree = try tree.insertingEqualized(view: z, at: y, direction: .right)
+
+        let frames = spatialFrames(tree)
+        #expect(approx(frames[left.id]!.width, 630))
+        #expect(approx(frames[top.id]!.width, 270))
+        #expect(approx(frames[top.id]!.height, 240))
+        for view in [x, y, z] {
+            #expect(approx(frames[view.id]!.width, 90))
+            #expect(approx(frames[view.id]!.height, 360))
+        }
+
+        guard case .split(let rootSplit) = tree.root,
+              case .split(let rightSplit) = rootSplit.right else {
+            Issue.record("unexpected node type")
+            return
+        }
+        #expect(abs(rootSplit.ratio - 0.7) < 0.001)
+        #expect(rightSplit.direction == .vertical)
+        #expect(abs(rightSplit.ratio - 0.4) < 0.001)
+    }
+
+    /// If the split directly above the view is in the other direction, nothing changes.
+    @Test func equalizingSegmentsIgnoresOtherDirection() throws {
+        let view1 = MockView()
+        let view2 = MockView()
+        let view3 = MockView()
+        var tree = SplitTree<MockView>(view: view1)
+        tree = try tree.inserting(view: view2, at: view1, direction: .right)
+        tree = try tree.inserting(view: view3, at: view2, direction: .right)
+
+        let before = spatialFrames(tree)
+        let after = spatialFrames(tree.equalizingSegments(around: view3, along: .vertical))
+        for view in [view1, view2, view3] {
+            #expect(before[view.id] == after[view.id])
+        }
+
+        // A view that is not in the tree leaves it unchanged too.
+        let unchanged = spatialFrames(tree.equalizingSegments(around: MockView(), along: .horizontal))
+        for view in [view1, view2, view3] {
+            #expect(before[view.id] == unchanged[view.id])
+        }
+    }
+
     // MARK: - Resizing
 
     @Test(arguments: [
