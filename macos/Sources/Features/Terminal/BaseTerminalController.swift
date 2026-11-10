@@ -538,8 +538,10 @@ class BaseTerminalController: NSWindowController,
             nil
         }
 
+        // Rebalance the panes that lined up with the closed one in the same tree
+        // update, so a single undo restores both the pane and the old ratios.
         replaceSurfaceTree(
-            surfaceTree.removing(node),
+            surfaceTree.removingEqualized(node),
             // When a non-focused surface is removed and this window stays as the key window,
             // we should refocus the `focusedSurface` to make sure the window's firstResponder remains as it is.
             //
@@ -836,8 +838,8 @@ class BaseTerminalController: NSWindowController,
             focusedSurface = findNextFocusTargetAfterClosing(node: targetNode)
         }
 
-        // Remove the surface from our tree
-        let removedTree = surfaceTree.removing(targetNode)
+        // Remove the surface from our tree, rebalancing the panes that lined up with it
+        let removedTree = surfaceTree.removingEqualized(targetNode)
 
         // Create a new tree with the dragged surface and open a new window
         let newTree = SplitTree<Ghostty.SurfaceView>(view: target)
