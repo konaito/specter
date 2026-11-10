@@ -379,7 +379,7 @@ function childSystemPrompt(p: {
 - 終わったとき、詰まったとき、判断が要るときは、SendMessage で親「${p.parentName}」に報告する。1行目に結論を書く。親は会話の記録も読めるが、報告がなければ終わったと分からない。
 - 進み具合が変わったら set_status で状態を残す（working / blocked / waiting / done）。ツリーを見る全員に見える。
 - さらに分担するときは、Agent ツールではなく specter-agents の spawn_child を使う。分割ペインに子が起動し、人から見える。深さの上限を超えては作れない。分けるのは互いに独立した仕事だけにする。
-- 自分が作った子は、終わったら close_child で閉じる。
+- 自分が作った子は、子から終わりの報告を受け取り、中身を確かめたら、その返答の中で close_child で閉じる。手直しに使うかもしれないという理由で開けたままにしない。手直しが要るときは、成果物のパスと直す点を task に書いて新しい子を作る。
 - 親から頼まれていない範囲には手を広げない。権限で断られた操作を、ほかのエージェントに代わりにやらせない。
 `;
 }
@@ -522,7 +522,8 @@ const INSTRUCTIONS_SPECTER = `このセッションは Specter（Ghostty の改�
 - 子を作るときは、ToolSearch で select:mcp__specter-agents__spawn_child,mcp__specter-agents__whoami を読み込み、Agent ツールではなく spawn_child を使う。子は分割ペインに Claude Code として起動し、人から見える。最初の子は自分の下、2人目以降は直前の子の右に並ぶ。
 - リポジトリを書き換える子には、git worktree で別のブランチと作業ディレクトリを作り、spawn_child の cwd に渡す。データの準備など全員の前提になる仕事は、子を作る前に自分で済ませる。
 - 重い計算（学習など）を同時に2つ以上走らせない。
-- 作業を分ける前に whoami で自分の深さと子の数の上限を確かめる。子への追加の指示と子からの報告は SendMessage で行い、宛先は spawn_child が返す名前を使う。子の様子は list_tree と inspect_agent で見る。終わった子は close_child で閉じる。`;
+- 作業を分ける前に whoami で自分の深さと子の数の上限を確かめる。子への追加の指示と子からの報告は SendMessage で行い、宛先は spawn_child が返す名前を使う。子の様子は list_tree と inspect_agent で見る。
+- 子から終わりの報告を受け取り、中身を確かめたら、その返答の中で close_child で閉じる。手直しに使うかもしれないという理由で開けたままにしない。手直しが要るときは、成果物のパスと直す点を task に書いて新しい子を作る。`;
 
 const INSTRUCTIONS_OUTSIDE = "このセッションは Specter の外で動いているので、specter-agents のツールは使えない。";
 
@@ -592,7 +593,7 @@ if (IN_SPECTER) {
         `- 深さ: ${rec.depth} / 上限 ${MAX_DEPTH}`,
         `- 権限モード: ${rec.permissionMode}`,
         `- 起動: ${started ? "セッションの開始を確認した" : "まだセッションが見えない（list_tree で確かめて）"}`,
-        `- 宛先: SendMessage の to に "${rec.name}" を入れれば追加の指示を送れる。終わったら子から報告が届く。`,
+        `- 宛先: SendMessage の to に "${rec.name}" を入れれば追加の指示を送れる。終わったら子から報告が届く。報告を確かめたら、すぐ close_child で閉じる。`,
         `- 様子: inspect_agent で会話記録の最新部分を読める。`,
       ].join("\n"));
     } catch (e) { return fail(e); }
