@@ -267,6 +267,56 @@ extension SplitTree {
         return .init(root: newRoot, zoomed: newZoomed)
     }
 
+    /// Remove a node like `removing(_:)`, then rebalance the panes that lined up with
+    /// the removed node so that they all get the same share. Used when a pane is closed
+    /// so that closing the middle of three columns gives 1:1 instead of 1:2.
+    ///
+    /// Let `D` be the direction of the split directly above `target`. After the removal
+    /// the sibling takes the place of that split. Starting from that position, this walks
+    /// toward the root for as long as the splits have direction `D`, and applies
+    /// `Node.equalizingSegments(along:)` to the topmost node of that run. If the sibling
+    /// is itself a `D` split it is part of the run. Splits in the other direction, and
+    /// everything inside them, keep their ratios, and so does everything outside the run.
+    ///
+    /// The zoomed state follows the same rule as `removing(_:)`.
+    func removingEqualized(_ target: Node) -> Self {
+        guard let root,
+              root != target,
+              let path = root.path(to: target),
+              !path.isEmpty
+        else { return removing(target) }
+
+        func prefix(_ depth: Int) -> Path { .init(path: Array(path.path.prefix(depth))) }
+
+        // The split directly above `target` is at depth `path.count - 1`. Its sibling
+        // moves into that position, and the paths above it do not change.
+        let parentDepth = path.path.count - 1
+        guard case .split(let parentSplit) = root.node(at: prefix(parentDepth)) else {
+            return removing(target)
+        }
+        let direction = parentSplit.direction
+
+        let removed = removing(target)
+        guard let newRoot = removed.root else { return removed }
+
+        var top = parentDepth
+        var depth = parentDepth - 1
+        while depth >= 0,
+              case .split(let split) = newRoot.node(at: prefix(depth)),
+              split.direction == direction {
+            top = depth
+            depth -= 1
+        }
+
+        guard let topNode = newRoot.node(at: prefix(top)),
+              let equalizedRoot = try? newRoot.replacingNode(
+                at: prefix(top),
+                with: topNode.equalizingSegments(along: direction))
+        else { return removed }
+
+        return .init(root: equalizedRoot, zoomed: removed.zoomed)
+    }
+
     /// Replace a node in the tree with a new node.
     func replacing(node: Node, with newNode: Node) throws -> Self {
         guard let root else { throw SplitError.viewNotFound }
