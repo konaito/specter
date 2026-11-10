@@ -322,6 +322,10 @@ function isDescendant(reg: Registry, ancestorId: string, r: AgentRecord): boolea
   return false;
 }
 
+function descendants(reg: Registry, r: AgentRecord): AgentRecord[] {
+  return r.children.map((id) => reg.agents[id]).filter((c): c is AgentRecord => !!c).flatMap((c) => [c, ...descendants(reg, c)]);
+}
+
 // ---------- 会話記録の要約 ----------
 
 function summarizeTranscript(sessionId: string, tail: number): { path: string | null; lines: string[]; lastAt?: string; turns: number } {
@@ -433,6 +437,9 @@ function spawnChild(self: Self, a: {
     + `--append-system-prompt "$(cat ${sysFile})" "$(cat ${promptFile})"`;
   const command = `/bin/zsh -lc '${inner}'`;
 
+  // 直前の子のペインを半分に割るので、そのままだと子の幅が 4:2:1:1 になる。
+  // 分割の直後に equalize_splits でタブ全体の比率を葉の数に合わせ、子の列を等幅にする。
+  // （人が手で変えた比率も戻る。失敗しても子の起動は止めない）
   const out = osa(`set TB to character id 9
 tell application id "${BUNDLE_ID}"
   set t to first terminal whose id is ${asStr(anchor.terminalId)}
@@ -440,9 +447,14 @@ tell application id "${BUNDLE_ID}"
   set initial working directory of cfg to ${asStr(cwd)}
   set command of cfg to ${asStr(command)}
   set c to split t direction ${direction} with configuration cfg
-  return (id of c) & TB & (tty of c)
+  set eq to false
+  try
+    set eq to perform action "equalize_splits" on c
+  end try
+  return (id of c) & TB & (tty of c) & TB & (eq as text)
 end tell`);
-  const [terminalId, tty] = out.split("\t");
+  const [terminalId, tty, eq] = out.split("\t");
+  const equalized = eq === "true";
 
   const rec: AgentRecord = {
     sessionId, name, parent: me.sessionId, children: [], depth: me.depth + 1, terminalId, tty,
@@ -459,7 +471,25 @@ end tell`);
     if (readSessions().has(sessionId)) { started = true; break; }
     sleepMs(500);
   }
-  return { rec, anchor, direction, started };
+  return { rec, anchor, direction, started, equalized };
+}
+
+// 閉じたペインの分の幅は隣が引き取るだけなので、子が残っていると幅が偏る
+// （4列の2列目を閉じると 1/4・3/8・3/8）。閉じたペインが消えるのを待ってから、残ったペインで equalize_splits を呼ぶ。
+function equalizeAfterClose(closedTerminalIds: string[], targets: string[]): boolean {
+  let terms: Term[] = [];
+  for (let i = 0; i < 20; i++) {
+    terms = specterTerminals();
+    if (!terms.some((t) => closedTerminalIds.includes(t.id))) break;
+    sleepMs(100);
+  }
+  // 閉じたペインが消えないうちにそろえても意味がないので、そろえたとは言わない
+  if (terms.some((t) => closedTerminalIds.includes(t.id))) return false;
+  const target = targets.find((id) => terms.some((t) => t.id === id));
+  if (!target) return false;
+  try {
+    return osa(`tell application id "${BUNDLE_ID}" to perform action "equalize_splits" on (first terminal whose id is ${asStr(target)})`) === "true";
+  } catch { return false; }
 }
 
 function closeAgent(target: AgentRecord, recursive: boolean, reg: Registry, sessions: Map<string, SessionInfo>, terms: Term[]): string[] {
@@ -587,10 +617,10 @@ if (IN_SPECTER) {
   }, async (a) => {
     try {
       const self = resolveSelf();
-      const { rec, anchor, direction, started } = spawnChild(self, a);
+      const { rec, anchor, direction, started, equalized } = spawnChild(self, a);
       return text([
         `子「${rec.name}」を起動した。`,
-        `- 置き場所: ${anchor.sessionId === self.rec.sessionId ? "自分" : `子 ${anchor.name}`} のペインを${direction === "down" ? "下" : "右"}に分割`,
+        `- 置き場所: ${anchor.sessionId === self.rec.sessionId ? "自分" : `子 ${anchor.name}`} のペインを${direction === "down" ? "下" : "右"}に分割${equalized ? "し、タブ内の分割の幅をそろえた" : "（幅をそろえる equalize_splits は失敗した）"}`,
         `- 深さ: ${rec.depth} / 上限 ${MAX_DEPTH}`,
         `- 権限モード: ${rec.permissionMode}`,
         `- 起動: ${started ? "セッションの開始を確認した" : "まだセッションが見えない（list_tree で確かめて）"}`,
@@ -684,9 +714,13 @@ if (IN_SPECTER) {
         if (liveKids.length && !a.recursive) {
           throw new Error(`「${a.name}」にはまだ動いている子がいる（${liveKids.map((c) => c!.name).join(", ")}）。まとめて閉じるなら recursive: true`);
         }
-        return closeAgent(r, !!a.recursive, reg, sessions, self.terminals);
+        const ids = [r, ...(a.recursive ? descendants(reg, r) : [])].map((x) => x.terminalId);
+        const parentTerm = r.parent ? reg.agents[r.parent]?.terminalId : undefined;
+        return { names: closeAgent(r, !!a.recursive, reg, sessions, self.terminals), ids, parentTerm };
       });
-      return text(`閉じた: ${closed.join(", ")}`);
+      // 閉じた子の親のペイン（無ければ自分のペイン）があるタブの幅をそろえる
+      const equalized = equalizeAfterClose(closed.ids, [closed.parentTerm, self.rec.terminalId].filter((x): x is string => !!x));
+      return text(`閉じた: ${closed.names.join(", ")}${equalized ? "（残ったペインの幅をそろえた）" : ""}`);
     } catch (e) { return fail(e); }
   });
 
