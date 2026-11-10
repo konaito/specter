@@ -645,6 +645,32 @@ pub const Action = union(enum) {
     ///
     new_split: SplitDirection,
 
+    /// Create a new split along an edge of the whole split tree instead of
+    /// next to the focused split. The existing tree (all current splits) is
+    /// kept as one side and the new split becomes the other side, so the new
+    /// split spans the full height (for `right`/`left`) or the full width
+    /// (for `down`/`up`) of the tab.
+    ///
+    /// Repeating `new_split_root:right` adds one full-height column to the
+    /// right each time. The top-level splits along the same axis are resized
+    /// so that every column (or row) gets the same share. Splits in the other
+    /// direction, for example the vertical splits within a column, keep their
+    /// ratios.
+    ///
+    /// Valid arguments:
+    ///
+    ///   - `right`, `down`, `left`, `up`
+    ///
+    ///     Places the new split at the corresponding edge.
+    ///
+    ///   - `auto`
+    ///
+    ///     Uses `right` if the focused split is wider than it is tall, and
+    ///     `down` otherwise, the same as `new_split:auto`.
+    ///
+    /// This is only implemented on macOS currently.
+    new_split_root: SplitDirection,
+
     /// Focus on a split either in the specified direction (`right`, `down`,
     /// `left` and `up`), or in the adjacent split in the order of creation
     /// (`previous` and `next`).
@@ -1452,6 +1478,7 @@ pub const Action = union(enum) {
             .move_tab_to_new_window,
             .toggle_tab_overview,
             .new_split,
+            .new_split_root,
             .goto_split,
             .goto_window,
             .toggle_split_zoom,
@@ -3399,6 +3426,22 @@ test "parse: action with enum" {
         const binding = try parseSingle("a=new_split:right");
         try testing.expect(binding.action == .new_split);
         try testing.expectEqual(Action.SplitDirection.right, binding.action.new_split);
+    }
+}
+
+test "parse: new_split_root" {
+    const testing = std.testing;
+
+    {
+        const binding = try parseSingle("a=new_split_root:right");
+        try testing.expect(binding.action == .new_split_root);
+        try testing.expectEqual(Action.SplitDirection.right, binding.action.new_split_root);
+    }
+
+    {
+        const binding = try parseSingle("a=new_split_root");
+        try testing.expect(binding.action == .new_split_root);
+        try testing.expectEqual(Action.SplitDirection.auto, binding.action.new_split_root);
     }
 }
 

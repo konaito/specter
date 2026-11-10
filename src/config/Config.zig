@@ -7254,6 +7254,14 @@ pub const Keybinds = struct {
                 .{ .key = .{ .unicode = 'd' }, .mods = .{ .super = true, .shift = true } },
                 .{ .new_split = .down },
             );
+            // Specter: add a full-height column at the right edge of the
+            // whole split tree. This takes ctrl+d away from the terminal
+            // (shell EOF etc.); unbind it to get the old behavior back.
+            try self.set.put(
+                alloc,
+                .{ .key = .{ .unicode = 'd' }, .mods = .{ .ctrl = true } },
+                .{ .new_split_root = .right },
+            );
             try self.set.put(
                 alloc,
                 .{ .key = .{ .unicode = '[' }, .mods = .{ .super = true } },

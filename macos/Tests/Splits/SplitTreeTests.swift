@@ -194,6 +194,159 @@ struct SplitTreeTests {
         }
     }
 
+    // MARK: - Inserting at Root
+
+    /// Returns the bounds of each view laid out in a 900x600 area.
+    private func layout(_ tree: SplitTree<MockView>) -> [UUID: CGRect] {
+        guard let root = tree.root else { return [:] }
+        let bounds = root.calculateViewBounds(in: CGRect(x: 0, y: 0, width: 900, height: 600))
+        return Dictionary(uniqueKeysWithValues: bounds.map { ($0.view.id, $0.bounds) })
+    }
+
+    private func approx(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.001 }
+
+    @Test func insertingAtRootThrowsOnEmptyTree() {
+        let tree = SplitTree<MockView>()
+        do {
+            _ = try tree.insertingAtRoot(view: MockView(), direction: .right)
+            Issue.record("expected insertingAtRoot to throw on an empty tree")
+        } catch {
+            #expect(error is SplitTree<MockView>.SplitError)
+        }
+    }
+
+    @Test func insertingAtRootOnLeafSplitsInHalf() throws {
+        let view1 = MockView()
+        let view2 = MockView()
+        let tree = try SplitTree<MockView>(view: view1).insertingAtRoot(view: view2, direction: .right)
+
+        let frames = layout(tree)
+        #expect(frames[view1.id] == CGRect(x: 0, y: 0, width: 450, height: 600))
+        #expect(frames[view2.id] == CGRect(x: 450, y: 0, width: 450, height: 600))
+    }
+
+    /// top / bottom stacked, then a root split to the right: the new view is full height
+    /// and the stacked column keeps its ratio.
+    @Test func insertingAtRootRightIsFullHeight() throws {
+        let top = MockView()
+        let bottom = MockView()
+        let newView = MockView()
+        var tree = SplitTree<MockView>(view: top)
+        tree = try tree.inserting(view: bottom, at: top, direction: .down)
+        tree = try tree.replacing(node: tree.root!, with: tree.root!.resizing(to: 0.3))
+
+        tree = try tree.insertingAtRoot(view: newView, direction: .right)
+
+        let frames = layout(tree)
+        #expect(frames[newView.id] == CGRect(x: 450, y: 0, width: 450, height: 600))
+        #expect(approx(frames[top.id]!.width, 450))
+        #expect(approx(frames[bottom.id]!.width, 450))
+
+        // The stacked column is kept as is, including its 0.3 ratio.
+        guard case .split(let rootSplit) = tree.root,
+              case .split(let column) = rootSplit.left else {
+            Issue.record("unexpected node type")
+            return
+        }
+        #expect(rootSplit.direction == .horizontal)
+        #expect(rootSplit.right == .leaf(view: newView))
+        #expect(column.direction == .vertical)
+        #expect(abs(column.ratio - 0.3) < 0.001)
+        #expect(column.left == .leaf(view: top))
+        #expect(column.right == .leaf(view: bottom))
+    }
+
+    /// Repeating new_split_root:right gives equal-width columns.
+    @Test func insertingAtRootRepeatedlyEqualizesColumns() throws {
+        let view1 = MockView()
+        let view1b = MockView()
+        let view2 = MockView()
+        let view3 = MockView()
+        let view4 = MockView()
+        var tree = SplitTree<MockView>(view: view1)
+        tree = try tree.inserting(view: view1b, at: view1, direction: .down)
+        tree = try tree.insertingAtRoot(view: view2, direction: .right)
+        tree = try tree.insertingAtRoot(view: view3, direction: .right)
+
+        var frames = layout(tree)
+        #expect(approx(frames[view1.id]!.width, 300))
+        #expect(approx(frames[view1b.id]!.width, 300))
+        #expect(approx(frames[view2.id]!.width, 300))
+        #expect(approx(frames[view2.id]!.minX, 300))
+        #expect(approx(frames[view3.id]!.width, 300))
+        #expect(approx(frames[view3.id]!.minX, 600))
+        #expect(approx(frames[view3.id]!.height, 600))
+        #expect(approx(frames[view1.id]!.height, 300))
+
+        tree = try tree.insertingAtRoot(view: view4, direction: .right)
+        frames = layout(tree)
+        for view in [view1, view2, view3, view4] {
+            #expect(approx(frames[view.id]!.width, 225))
+        }
+        #expect(approx(frames[view4.id]!.minX, 675))
+        #expect(approx(frames[view4.id]!.height, 600))
+    }
+
+    /// A column that is split top/bottom and has a left/right split inside one of its
+    /// rows still counts as one column, and its inner ratios are kept.
+    @Test func insertingAtRootCountsNestedColumnAsOne() throws {
+        let a = MockView()
+        let b = MockView()
+        let c = MockView()
+        let d = MockView()
+        let newView = MockView()
+        // a | (b / (c | d)) with ratio 0.5 everywhere
+        var tree = SplitTree<MockView>(view: a)
+        tree = try tree.inserting(view: b, at: a, direction: .right)
+        tree = try tree.inserting(view: c, at: b, direction: .down)
+        tree = try tree.inserting(view: d, at: c, direction: .right)
+        let cPath = tree.root!.path(to: .leaf(view: c))!
+        let cdSplit = tree.root!.node(at: .init(path: Array(cPath.path.dropLast())))!
+        tree = try tree.replacing(node: cdSplit, with: cdSplit.resizing(to: 0.25))
+
+        tree = try tree.insertingAtRoot(view: newView, direction: .right)
+
+        let frames = layout(tree)
+        #expect(approx(frames[a.id]!.width, 300))
+        #expect(approx(frames[b.id]!.width, 300))
+        #expect(approx(frames[newView.id]!.width, 300))
+        // c | d keep 1:3 inside the middle column
+        #expect(approx(frames[c.id]!.width, 75))
+        #expect(approx(frames[d.id]!.width, 225))
+    }
+
+    @Test func insertingAtRootLeftAndDown() throws {
+        let view1 = MockView()
+        let view2 = MockView()
+        let left = MockView()
+        let bottom = MockView()
+        var tree = SplitTree<MockView>(view: view1)
+        tree = try tree.inserting(view: view2, at: view1, direction: .right)
+        tree = try tree.insertingAtRoot(view: left, direction: .left)
+
+        var frames = layout(tree)
+        #expect(approx(frames[left.id]!.minX, 0))
+        #expect(approx(frames[left.id]!.width, 300))
+        #expect(approx(frames[left.id]!.height, 600))
+        #expect(approx(frames[view1.id]!.minX, 300))
+        #expect(approx(frames[view2.id]!.minX, 600))
+
+        tree = try tree.insertingAtRoot(view: bottom, direction: .down)
+        frames = layout(tree)
+        #expect(approx(frames[bottom.id]!.width, 900))
+        #expect(approx(frames[bottom.id]!.height, 300))
+        #expect(approx(frames[left.id]!.width, 300))
+    }
+
+    @Test func insertingAtRootResetsZoom() throws {
+        let (tree, view1, _) = try makeHorizontalSplit()
+        let zoomedTree = SplitTree<MockView>(root: tree.root, zoomed: .leaf(view: view1))
+        #expect(zoomedTree.isZoomed)
+
+        let result = try zoomedTree.insertingAtRoot(view: MockView(), direction: .right)
+        #expect(!result.isZoomed)
+    }
+
     // MARK: - Resizing
 
     @Test(arguments: [

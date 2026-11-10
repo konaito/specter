@@ -494,6 +494,29 @@ fn actionCommands(action: Action.Key) []const Command {
             },
         },
 
+        .new_split_root => comptime &.{
+            .{
+                .action = .{ .new_split_root = .left },
+                .title = "Split Full Height Left",
+                .description = "Add a full-height split at the left edge of the tab.",
+            },
+            .{
+                .action = .{ .new_split_root = .right },
+                .title = "Split Full Height Right",
+                .description = "Add a full-height split at the right edge of the tab.",
+            },
+            .{
+                .action = .{ .new_split_root = .up },
+                .title = "Split Full Width Up",
+                .description = "Add a full-width split at the top edge of the tab.",
+            },
+            .{
+                .action = .{ .new_split_root = .down },
+                .title = "Split Full Width Down",
+                .description = "Add a full-width split at the bottom edge of the tab.",
+            },
+        },
+
         .goto_split => comptime &.{
             .{
                 .action = .{ .goto_split = .previous },

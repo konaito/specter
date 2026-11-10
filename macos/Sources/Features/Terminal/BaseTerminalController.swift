@@ -278,11 +278,16 @@ class BaseTerminalController: NSWindowController,
     }
 
     /// Create a new split.
+    ///
+    /// When `atRoot` is true the new split wraps the whole tree at the edge given by
+    /// `direction` (new_split_root) instead of splitting `oldView`. `oldView` is still
+    /// required since focus moves from it.
     @discardableResult
     func newSplit(
         at oldView: Ghostty.SurfaceView,
         direction: SplitTree<Ghostty.SurfaceView>.NewDirection,
-        baseConfig config: Ghostty.SurfaceConfiguration? = nil
+        baseConfig config: Ghostty.SurfaceConfiguration? = nil,
+        atRoot: Bool = false
     ) -> Ghostty.SurfaceView? {
         // We can only create new splits for surfaces in our tree.
         guard surfaceTree.root?.node(view: oldView) != nil else { return nil }
@@ -294,10 +299,16 @@ class BaseTerminalController: NSWindowController,
         // Do the split
         let newTree: SplitTree<Ghostty.SurfaceView>
         do {
-            newTree = try surfaceTree.inserting(
-                view: newView,
-                at: oldView,
-                direction: direction)
+            if atRoot {
+                newTree = try surfaceTree.insertingAtRoot(
+                    view: newView,
+                    direction: direction)
+            } else {
+                newTree = try surfaceTree.inserting(
+                    view: newView,
+                    at: oldView,
+                    direction: direction)
+            }
         } catch {
             // If splitting fails for any reason (it should not), then we just log
             // and return. The new view we created will be deinitialized and its
@@ -684,7 +695,9 @@ class BaseTerminalController: NSWindowController,
         default: return
         }
 
-        newSplit(at: oldView, direction: splitDirection, baseConfig: config)
+        let atRoot = notification.userInfo?[Ghostty.Notification.NewSplitAtRootKey] as? Bool ?? false
+
+        newSplit(at: oldView, direction: splitDirection, baseConfig: config, atRoot: atRoot)
     }
 
     @objc private func ghosttyDidEqualizeSplits(_ notification: Notification) {

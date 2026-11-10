@@ -144,6 +144,48 @@ extension SplitTree {
             root: try root.inserting(view: view, at: at, direction: direction),
             zoomed: nil)
     }
+
+    /// Insert a new view at an edge of the whole tree. The current root becomes one
+    /// side of a new root split and the new view the other side, so the new view
+    /// spans the full height (`left`/`right`) or full width (`up`/`down`).
+    ///
+    /// The top-level splits along the new split's axis are then rebalanced so that
+    /// every segment along that axis (every column for `left`/`right`, every row for
+    /// `up`/`down`) gets the same share. Splits in the other direction, and anything
+    /// below them, keep their ratios. This will always reset the zoomed state.
+    func insertingAtRoot(view: ViewType, direction: NewDirection) throws -> Self {
+        guard let root else { throw SplitError.viewNotFound }
+
+        let splitDirection: Direction
+        let newViewOnLeft: Bool
+        switch direction {
+        case .left:
+            splitDirection = .horizontal
+            newViewOnLeft = true
+        case .right:
+            splitDirection = .horizontal
+            newViewOnLeft = false
+        case .up:
+            splitDirection = .vertical
+            newViewOnLeft = true
+        case .down:
+            splitDirection = .vertical
+            newViewOnLeft = false
+        }
+
+        let newNode: Node = .leaf(view: view)
+        let newRoot: Node = .split(.init(
+            direction: splitDirection,
+            ratio: 0.5,
+            left: newViewOnLeft ? newNode : root,
+            right: newViewOnLeft ? root : newNode
+        ))
+
+        return .init(
+            root: newRoot.equalizingSegments(along: splitDirection),
+            zoomed: nil)
+    }
+
     /// Find a node containing a view with the specified ID.
     /// - Parameter id: The ID of the view to find
     /// - Returns: The node containing the view if found, nil otherwise
@@ -726,6 +768,33 @@ extension SplitTree.Node {
             )
 
             return (.split(newSplit), totalWeight)
+        }
+    }
+
+    /// Rebalance the splits in the given direction that can be reached from this node
+    /// without passing through a split in the other direction, so that every segment
+    /// along that axis gets the same share. A segment is a leaf or a split in the other
+    /// direction, and it is kept exactly as is, including the ratios inside it.
+    ///
+    /// For example, with `.horizontal` on a tree of three columns where the middle
+    /// column is split top and bottom, each column gets 1/3 of the width and the
+    /// top/bottom ratio of the middle column is unchanged.
+    func equalizingSegments(along direction: SplitTree.Direction) -> Node {
+        switch self {
+        case .leaf:
+            return self
+
+        case .split(let split):
+            guard split.direction == direction else { return self }
+
+            let leftWeight = split.left.weightForDirection(direction)
+            let rightWeight = split.right.weightForDirection(direction)
+            return .split(.init(
+                direction: direction,
+                ratio: Double(leftWeight) / Double(leftWeight + rightWeight),
+                left: split.left.equalizingSegments(along: direction),
+                right: split.right.equalizingSegments(along: direction)
+            ))
         }
     }
 

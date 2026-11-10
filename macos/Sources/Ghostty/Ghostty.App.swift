@@ -608,6 +608,9 @@ extension Ghostty {
             case GHOSTTY_ACTION_NEW_SPLIT:
                 newSplit(app, target: target, direction: action.action.new_split)
 
+            case GHOSTTY_ACTION_NEW_SPLIT_ROOT:
+                newSplit(app, target: target, direction: action.action.new_split_root, atRoot: true)
+
             case GHOSTTY_ACTION_CLOSE_TAB:
                 closeTab(app, target: target, mode: action.action.close_tab_mode)
 
@@ -996,7 +999,8 @@ extension Ghostty {
         private static func newSplit(
             _ app: ghostty_app_t,
             target: ghostty_target_s,
-            direction: ghostty_action_split_direction_e) {
+            direction: ghostty_action_split_direction_e,
+            atRoot: Bool = false) {
             switch target.tag {
             case GHOSTTY_TARGET_APP:
                 // New split does nothing with an app target
@@ -1012,6 +1016,7 @@ extension Ghostty {
                     object: surfaceView,
                     userInfo: [
                         "direction": direction,
+                        Notification.NewSplitAtRootKey: atRoot,
                         Notification.NewSurfaceConfigKey: SurfaceConfiguration(from: ghostty_surface_inherited_config(surface, GHOSTTY_SURFACE_CONTEXT_SPLIT)),
                     ]
                 )
