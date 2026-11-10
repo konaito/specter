@@ -304,7 +304,9 @@ class BaseTerminalController: NSWindowController,
                     view: newView,
                     direction: direction)
             } else {
-                newTree = try surfaceTree.inserting(
+                // Rebalance the panes along the new split's direction in the same tree
+                // change, so a single undo reverts both the split and the rebalance.
+                newTree = try surfaceTree.insertingEqualized(
                     view: newView,
                     at: oldView,
                     direction: direction)
