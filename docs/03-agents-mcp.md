@@ -1,20 +1,29 @@
 # specter-agents MCP
 
-Specter の中で動く Claude Code が、子の Claude Code を分割ペインに起動するための MCP サーバー。子も同じように孫を起動できる。親子の連絡には Claude Code の SendMessage を使う。
+Specter の中で動く Claude Code または Grok が、子の Claude Code を分割ペインに起動するための MCP サーバー。子も同じように孫を起動できる。親が Claude Code のときは、連絡に SendMessage を使う。親が Grok のときは、子が最後の返答に結論を書き、親は `inspect_agent` で読む。
 
-ソースは `agents-mcp/src/index.ts` の1ファイルで、bun で動く。
+ソースは `agents-mcp/src/` で、bun で動く。ホストごとの差は `claude-host.ts` と `grok-host.ts` に置く。
 
 ## 仕組み
 
 | 役目 | やり方 |
 |---|---|
-| 自分の特定 | MCP のプロセスの祖先から claude のプロセスを探す。`~/.claude/sessions/<pid>.json` から名前・セッションID・状態を読み、そのプロセスの tty から Specter のペインを引く |
+| 自分の特定 | 祖先をたどり、先に Claude の `~/.claude/sessions/<pid>.json` を探す。無ければ、コマンド名が `grok` の祖先が開いている `~/.grok/sessions/<cwd>/<id>/` を使う。cwd は `summary.json` の `info.cwd`。名前は `grok-` にセッション ID の先頭8文字を付けたもの。tty から Specter のペインを引く |
 | 分割 | Specter の AppleScript の `split <terminal> direction down/right with configuration` |
 | 親子関係 | `~/.specter/agents.json` に記録する。Specter は分割の木構造を外に出さないため |
-| 連絡 | 子は `claude --name <名前>` で起動する。その名前がそのまま SendMessage の宛先になる |
-| 様子 | セッションの状態（busy・idle）と、会話記録 `~/.claude/projects/*/<セッションID>.jsonl` を読む |
+| 連絡 | 子は `claude --name <名前>` で起動する。親が Claude のとき、その名前が SendMessage の宛先になる。親が Grok のとき、子は最後の返答に結論を書き、親は `inspect_agent` で読む。動いている子への追加の文は送らない |
+| 様子 | Claude のセッション状態（busy・idle）と、会話記録 `~/.claude/projects/*/<セッションID>.jsonl` を読む。Grok の親は、プロセスが生きていれば idle とする |
 
 `~/.claude/sessions/*.json` は Claude Code の内部の形式で、公開された仕様ではない。Claude Code の版が上がると壊れることがある。2.1.319 で動くことを確かめた。
+
+Grok のプロセスはセッション ID を環境変数に持たない。`lsof` で開いている `events.jsonl` のパスからセッションを取る。Grok の引数に `--permission-mode` が無ければ、子の権限は `bypassPermissions` にする。Grok は子の承認に答えられない。
+
+## 親が Grok のとき
+
+- 子は Claude Code のまま。Grok を子としては起動しない
+- 子への最初の文に「SendMessage は使わない。最後の返答の1行目に結論を書く」と入る
+- 親は `inspect_agent` でその返答を読む。追加の指示は新しい子に出す
+- コードを変えても、すでに起動している Grok の MCP は古いプロセスのまま。確認は Grok を起動し直してから行う
 
 ## 配置の規則
 
@@ -64,7 +73,7 @@ claude mcp add --scope user -e SPECTER_AGENTS_MAX_DEPTH=2 specter-agents -- \
 | 子に渡す立場の説明（親、系譜、守ること） | `childSystemPrompt()` |
 | 子の最初の依頼文の末尾 | `spawnChild()` の中の `promptFile` に書く文 |
 | 子に引き継がない環境変数 | `SCRUB_ENV` |
-| 子の権限モードの決め方 | `permissionModeOf()`。親の起動引数、`~/.claude/settings.json` の `defaultMode` の順に見る |
+| 子の権限モードの決め方 | Claude の親は `claudePermissionMode()`。起動引数、`~/.claude/settings.json` の `defaultMode` の順に見る。Grok の親は `grokPermissionMode()`。`--permission-mode` が無ければ `bypassPermissions` |
 | 配置の規則 | `spawnChild()` の `anchor` と `direction` |
 | 子の名前の付け方 | `spawnChild()` の `name`。省くと「親の名前.番号」 |
 

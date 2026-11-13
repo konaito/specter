@@ -6,7 +6,8 @@
   "description": "Specter の分割ペインに子の Claude Code を起動し、親子ツリーを扱う MCP サーバー",
   "scripts": {
     "start": "bun run src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
