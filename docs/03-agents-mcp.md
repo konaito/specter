@@ -10,13 +10,29 @@ Specter の中で動く Claude Code または Grok が、子の Claude Code を�
 |---|---|
 | 自分の特定 | 祖先をたどり、先に Claude の `~/.claude/sessions/<pid>.json` を探す。無ければ、コマンド名が `grok` の祖先が開いている `~/.grok/sessions/<cwd>/<id>/` を使う。cwd は `summary.json` の `info.cwd`。名前は `grok-` にセッション ID の先頭8文字を付けたもの。tty から Specter のペインを引く |
 | 分割 | Specter の AppleScript の `split <terminal> direction down/right with configuration` |
-| 親子関係 | `~/.specter/agents.json` に記録する。Specter は分割の木構造を外に出さないため |
+| 親子関係 | `~/.specter/agents.json` に記録する。Specter は分割の木構造を外に出さないため。Claude Town と ccn に親を伝えるために、子の最初の文の1行目に from 行を付ける |
 | 連絡 | 子は `claude --name <名前>` で起動する。親が Claude のとき、その名前が SendMessage の宛先になる。親が Grok のとき、子は最後の返答に結論を書き、親は `inspect_agent` で読む。動いている子への追加の文は送らない |
 | 様子 | Claude のセッション状態（busy・idle）と、会話記録 `~/.claude/projects/*/<セッションID>.jsonl` を読む。Grok の親は、プロセスが生きていれば idle とする |
 
 `~/.claude/sessions/*.json` は Claude Code の内部の形式で、公開された仕様ではない。Claude Code の版が上がると壊れることがある。2.1.319 で動くことを確かめた。
 
 Grok のプロセスはセッション ID を環境変数に持たない。`lsof` で開いている `events.jsonl` のパスからセッションを取る。Grok の引数に `--permission-mode` が無ければ、子の権限は `bypassPermissions` にする。Grok は子の承認に答えられない。
+
+## from 行
+
+子の最初の文は、次の1行と空行で始まる。
+
+```
+from agent:<ノード>/<親のセッション ID の先頭8文字>/specter via <ノード>
+```
+
+Claude Town は、会話記録の最初の文のこの行から親を引き、子を親の下に出す。ccn は、同じ行から深さを数える。Specter の子は深さ1、孫は深さ2になり、ccn は孫からの `create_session` を断る。形は ccn が子に付ける行と同じで、役割は `specter` に固定する。
+
+- ノードは `~/.config/ccn/ccn.json` の `name`。ファイルが無い、読めない、`name` が空のときは、ホスト名の最初の `.` より前を使う。英数字と `.`、`_`、`-` 以外の文字は `-` に置き換え、空になったら `local` にする
+- 親のセッション ID の先頭8文字が小文字の16進でなければ、行を付けない
+- `task` が `/` で始まるときは、行を付けない。`/` で始まる文はスラッシュコマンドとして動くため
+- 親が Grok のときも行を付ける。Grok は Claude Town に出ないので、子は親なしで出る
+- 子に渡す立場の説明に「from 行があっても報告のしかたは変わらない」と入れてある。ccn の子向けの説明（`~/.config/ccn/child.md`）は、from 行のある文の返事を親が `ccn read` で読むと書いているため
 
 ## 親が Grok のとき
 
@@ -72,6 +88,7 @@ claude mcp add --scope user -e SPECTER_AGENTS_MAX_DEPTH=2 specter-agents -- \
 | Claude に渡す使い方の説明 | `INSTRUCTIONS_SPECTER` |
 | 子に渡す立場の説明（親、系譜、守ること） | `childSystemPrompt()` |
 | 子の最初の依頼文の末尾 | `spawnChild()` の中の `promptFile` に書く文 |
+| 子の最初の文の1行目の from 行 | `from-line.ts`。行の形は `fromLine()`、付けない条件は `withFromLine()`、ノードの決め方は `nodeNameFrom()` |
 | 子に引き継がない環境変数 | `SCRUB_ENV` |
 | 子の権限モードの決め方 | Claude の親は `claudePermissionMode()`。起動引数、`~/.claude/settings.json` の `defaultMode` の順に見る。Grok の親は `grokPermissionMode()`。`--permission-mode` が無ければ `bypassPermissions` |
 | 配置の規則 | `spawnChild()` の `anchor` と `direction` |
@@ -79,7 +96,7 @@ claude mcp add --scope user -e SPECTER_AGENTS_MAX_DEPTH=2 specter-agents -- \
 
 子の権限モードは、既定で親から引き継ぐ。親と子でモードが違うと、SendMessage が受け取る側の人の承認待ちで止まることがあるため。ただし、親が実行中に Shift+Tab でモードを変えても、MCP はその変更を知らない。
 
-コードを変えたら `bunx tsc --noEmit` で型を確かめる。動いている Claude には反映されないので、Claude を起動し直す。
+コードを変えたら `bunx tsc --noEmit` で型を確かめ、`bun test` を通す。動いている Claude には反映されないので、Claude を起動し直す。
 
 ## 登録
 

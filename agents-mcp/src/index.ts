@@ -6,6 +6,7 @@
 //   （開いている ~/.grok/sessions/.../<id>/ と summary.json）を自分とする。tty から Specter のペインを引く。
 // - 分割: Specter の AppleScript（split ... direction down/right with configuration）。
 // - ツリー: ~/.specter/agents.json に親子関係を記録する（Specter は分割の木構造を外に出さないため）。
+// - 外から見える親子: 子の最初の文の1行目に from 行を付ける。Claude Town と ccn は、この行から親をたどる（from-line.ts）。
 // - 会話: 親が Claude のときは SendMessage。親が Grok のときは、子が最後の返答に結論を書き、親は inspect_agent で読む。
 // - 様子見: Claude のセッション状態と会話記録（~/.claude/projects/*/<id>.jsonl）を読む。
 
@@ -22,6 +23,7 @@ import { spawnSync } from "node:child_process";
 import { PERMISSION_MODES, type HostKind, type PermissionMode, type SessionInfo } from "./host.ts";
 import { claudeChildCommand, claudePermissionMode, findOwnClaude, readClaudeSessions, summarizeClaudeTranscript } from "./claude-host.ts";
 import { findOwnGrok, grokPermissionModeOf } from "./grok-host.ts";
+import { readNodeName, withFromLine } from "./from-line.ts";
 import { pidAlive, ttyOf } from "./proc.ts";
 
 const BUNDLE_ID = "jp.fybe.specter";
@@ -274,6 +276,7 @@ ${parentLine}
 ## 守ること
 - 最初に specter-agents の whoami で自分の位置を確かめてから始める。
 ${reportLine}
+- 最初の文の1行目に「from agent:<ノード>/<親の ID の先頭8文字>/specter via <ノード>」があれば、Claude Town と ccn が親子をたどるための行。この行があっても、報告のしかたは上のとおりで変わらない。
 - 進み具合が変わったら set_status で状態を残す（working / blocked / waiting / done）。ツリーを見る全員に見える。
 - さらに分担するときは、Agent ツールではなく specter-agents の spawn_child を使う。分割ペインに子が起動し、人から見える。深さの上限を超えては作れない。分けるのは互いに独立した仕事だけにする。
 - 自分が作った子は、子から終わりの報告を受け取り、中身を確かめたら、その返答の中で close_child で閉じる。手直しに使うかもしれないという理由で開けたままにしない。手直しが要るときは、成果物のパスと直す点を task に書いて新しい子を作る。
@@ -323,7 +326,8 @@ function spawnChild(self: Self, a: {
   const report = parentHost === "grok"
     ? "終わったら最後の返答の1行目に結論を書く。SendMessage は使わない。"
     : `終わったら SendMessage で ${me.name} に報告して`;
-  writeFileSync(promptFile, `${a.task}\n\n（親 ${me.name} からの依頼。${report}）\n`);
+  // 1行目に from 行を付ける。task が / で始まるときと、親の ID の先頭8文字が16進でないときは付かない。
+  writeFileSync(promptFile, withFromLine(`${a.task}\n\n（親 ${me.name} からの依頼。${report}）\n`, me.sessionId, readNodeName()));
 
   const modelArg = a.model ? ` --model ${safeName(a.model)}` : "";
   const inner = claudeChildCommand({
