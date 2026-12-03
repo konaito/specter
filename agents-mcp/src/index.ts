@@ -4,6 +4,7 @@
 // 仕組み
 // - 自分の特定: 祖先をたどり、先に Claude（~/.claude/sessions/<pid>.json）、無ければ Grok
 //   （開いている ~/.grok/sessions/.../<id>/ と summary.json）を自分とする。tty から Specter のペインを引く。
+//   fork したセッションのようにデーモンの裏の pty で動くときは、祖先の Specter のペインとみなす（pane.ts）。
 // - 分割: Specter の AppleScript（split ... direction down/right with configuration）。
 // - ツリー: ~/.specter/agents.json に親子関係を記録する（Specter は分割の木構造を外に出さないため）。
 // - 外から見える親子: 子の最初の文の1行目に from 行を付ける。Claude Town と ccn は、この行から親をたどる（from-line.ts）。
@@ -24,7 +25,8 @@ import { PERMISSION_MODES, type HostKind, type PermissionMode, type SessionInfo 
 import { claudeChildCommand, claudePermissionMode, findOwnClaude, readClaudeSessions, summarizeClaudeTranscript } from "./claude-host.ts";
 import { findOwnGrok, grokPermissionModeOf } from "./grok-host.ts";
 import { readNodeName, withFromLine } from "./from-line.ts";
-import { pidAlive, ttyOf } from "./proc.ts";
+import { pidAlive } from "./proc.ts";
+import { NotInSpecter, findPane } from "./pane.ts";
 
 const BUNDLE_ID = "jp.fybe.specter";
 const HOME = homedir();
@@ -169,8 +171,6 @@ end tell`);
 
 type Self = { rec: AgentRecord; session: SessionInfo; terminals: Term[] };
 
-class NotInSpecter extends Error {}
-
 function findOwn(): SessionInfo | null {
   return findOwnClaude(process.ppid) ?? findOwnGrok(process.ppid);
 }
@@ -180,11 +180,8 @@ function resolveSelf(): Self {
   if (!specterRunning()) throw new NotInSpecter("Specter が起動していない");
   const own = findOwn();
   if (!own) throw new Error("この MCP を起動したエージェントのセッションが見つからない（claude の ~/.claude/sessions も、grok の開いているセッションファイルも無かった）");
-  const tty = ttyOf(own.pid);
-  if (!tty) throw new Error(`${own.host}（pid ${own.pid}）の tty が取れない`);
   const terminals = specterTerminals();
-  const term = terminals.find((t) => t.tty === tty);
-  if (!term) throw new NotInSpecter(`tty ${tty} は Specter のターミナルではない`);
+  const { term, tty } = findPane(own.host, own.pid, terminals);
   const permissionMode = own.host === "grok" ? grokPermissionModeOf(own.pid) : claudePermissionMode(own.pid);
 
   const rec = withRegistry((reg) => {
