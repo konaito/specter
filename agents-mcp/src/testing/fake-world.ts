@@ -109,10 +109,25 @@ export function fakeWorld(opts: FakeOptions = {}) {
     },
     // MCP を起動したのはこのセッション
     actAs(s: SessionInfo) { own = s; },
+    // そのセッションの MCP から見た World（エージェントごとに MCP のプロセスは別）
+    worldAs(s: SessionInfo): World { return { ...world, findOwn: () => sessions.get(s.sessionId) ?? s }; },
+    // 終わった claude を同じペインで同じセッション ID のまま起動し直す（claude -r）
+    resume(sessionId: string): boolean {
+      const s = sessions.get(sessionId);
+      if (!s || alive.has(s.pid)) return false;
+      const tty = paneOfPid.get(s.pid);
+      if (!tty || !terms.some((t) => t.tty === tty)) return false;
+      startSession(sessionId, s.name ?? "", s.cwd, tty);
+      return true;
+    },
     // 子の claude が自分で終わる（ペインはシェルに戻る）
     exitSession(sessionId: string) { const s = sessions.get(sessionId); if (s) alive.delete(s.pid); },
     // 人がペインを閉じる
-    closePaneByHand(terminalId: string) { removePane(terminalId); },
+    closePaneByHand(terminalId: string) {
+      const t = terms.find((x) => x.id === terminalId);
+      removePane(terminalId);
+      for (const [pid, tty] of paneOfPid) if (tty === t?.tty) alive.delete(pid);
+    },
     rename(sessionId: string, name: string) { const s = sessions.get(sessionId); if (s) s.name = name; },
     advance(ms: number) { now += ms; tick(); },
     paneOf: (pid: number) => paneOfPid.get(pid),

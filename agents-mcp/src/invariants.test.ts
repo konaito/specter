@@ -1,0 +1,269 @@
+// agents.json のツリーの不変条件を、偽の World の上で操作の列を流して確かめる。
+// - 乱数: 種を固定した fast-check で操作の列を作る
+// - 網羅: 短い操作の列を全部流す
+// - 反例: いまのコードで成り立たないものは test.failing で残す（直したら failing を外す）
+import { expect, test } from "bun:test";
+import fc from "fast-check";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createCore, isLive, liveness, type Core, type World } from "./core.ts";
+import { registryStore, LOCK_WAIT_MS, type Registry } from "./registry.ts";
+import { parseTerminals, realWorld } from "./world.ts";
+import { fakeWorld } from "./testing/fake-world.ts";
+
+fc.configureGlobal({ seed: 20261205 });
+
+type Op =
+  | { k: "spawn"; a: number; name?: string }
+  | { k: "close"; a: number; t: number; rec: boolean }
+  | { k: "exit"; a: number }
+  | { k: "hand"; a: number }
+  | { k: "resume"; a: number }
+  | { k: "rename"; a: number; name: string }
+  | { k: "root"; name: string }
+  | { k: "status"; a: number }
+  | { k: "wait"; ms: number };
+
+type Sim = ReturnType<typeof sim>;
+
+// 操作を流す箱。エージェントごとに MCP（core）を分け、レジストリのファイルは共有する。
+function sim(opts: { maxDepth?: number; maxChildren?: number } = {}) {
+  const f = fakeWorld(opts);
+  const cores = new Map<string, Core>();
+  const reg = (): Registry => existsSync(join(f.stateDir, "agents.json"))
+    ? JSON.parse(readFileSync(join(f.stateDir, "agents.json"), "utf8")) : { version: 1, agents: {} };
+  const agents = () => Object.values(reg().agents).sort((x, y) => x.createdAt.localeCompare(y.createdAt) || x.sessionId.localeCompare(y.sessionId));
+  const coreOf = (sid: string): Core | null => {
+    const s = f.sessions.get(sid);
+    if (!s || !f.alive.has(s.pid)) return null; // 動いていないエージェントは道具を呼ばない
+    if (!cores.has(sid)) cores.set(sid, createCore(f.worldAs(s)));
+    return cores.get(sid)!;
+  };
+  const pick = <T>(xs: T[], i: number) => (xs.length ? xs[i % xs.length] : undefined);
+  const root0 = f.openRoot("root");
+  coreOf(root0.sessionId)!.resolveSelf();
+
+  function apply(op: Op) {
+    const as = agents();
+    try {
+      switch (op.k) {
+        case "spawn": { const a = pick(as, op.a); const c = a && coreOf(a.sessionId); if (c) c.spawnChild(c.resolveSelf(), { title: "t", task: "x", name: op.name }); break; }
+        case "close": { const a = pick(as, op.a), t = pick(as, op.t); const c = a && coreOf(a.sessionId); if (c && t) c.closeChild({ name: t.name, recursive: op.rec }); break; }
+        case "exit": { const a = pick(as, op.a); if (a) f.exitSession(a.sessionId); break; }
+        case "hand": { const a = pick(as, op.a); if (a) f.closePaneByHand(a.terminalId); break; }
+        case "resume": { const a = pick(as, op.a); if (a) f.resume(a.sessionId); break; }
+        case "rename": { const a = pick(as, op.a); if (a) { f.rename(a.sessionId, op.name); coreOf(a.sessionId)?.resolveSelf(); } break; }
+        case "root": { const s = f.openRoot(op.name); coreOf(s.sessionId)!.resolveSelf(); break; }
+        case "status": { const a = pick(as, op.a); const c = a && coreOf(a.sessionId); if (c) c.setStatus({ state: "working", note: "n" }); break; }
+        case "wait": f.advance(op.ms); break;
+      }
+    } catch (e) {
+      // 上限・子孫でない・動いている子がいる、は道具が断る正しい失敗。それ以外は不具合として外に出す
+      const msg = (e as Error).message;
+      if (!/上限|子孫ではない|動いている子|ツリーに無い/.test(msg)) throw e;
+    }
+  }
+  return { f, reg, agents, apply, maxDepth: f.world.maxDepth, maxChildren: f.world.maxChildren };
+}
+
+// ---------- 不変条件 ----------
+
+function checkTree(s: Sim) {
+  const { agents } = s.reg();
+  for (const r of Object.values(agents)) {
+    if (r.parent === null) {
+      expect(r.depth).toBe(0); // I2: 根の深さは0
+      continue;
+    }
+    const p = agents[r.parent];
+    expect(p).toBeDefined(); // I3: 親の記録がある（孤児がいない）
+    expect(p.children).toContain(r.sessionId); // I1: 親の children に自分がいる
+    expect(r.depth).toBe(p.depth + 1); // I2: 深さは親 +1
+    expect(r.depth).toBeLessThanOrEqual(s.maxDepth); // I4: 深さの上限
+  }
+  for (const r of Object.values(agents)) {
+    for (const c of r.children) expect(agents[c]?.parent).toBe(r.sessionId); // I1: 子の parent は自分
+    expect(new Set(r.children).size).toBe(r.children.length); // I1: 同じ子を2度持たない
+    // I3: 根まで有限の段でたどれる（輪が無い）
+    let cur = r, n = 0;
+    while (cur.parent && n++ <= Object.keys(agents).length) cur = agents[cur.parent];
+    expect(cur.parent).toBeNull();
+  }
+}
+
+function liveKids(s: Sim, id: string): number {
+  const { agents } = s.reg();
+  const sessions = s.f.world.sessions();
+  const terms = s.f.world.terminals();
+  return agents[id].children.filter((c) => isLive(liveness(agents[c], sessions, () => terms, s.f.now()).state)).length;
+}
+
+function checkChildLimit(s: Sim) {
+  for (const id of Object.keys(s.reg().agents)) expect(liveKids(s, id)).toBeLessThanOrEqual(s.maxChildren); // I5
+}
+
+function checkNamesUnique(s: Sim) {
+  const names = s.agents().map((a) => a.name);
+  expect(new Set(names).size).toBe(names.length); // I6
+}
+
+const opBase = (n: number) => fc.oneof(
+  { arbitrary: fc.record({ k: fc.constant("spawn" as const), a: fc.nat(n) }), weight: 5 },
+  fc.record({ k: fc.constant("close" as const), a: fc.nat(n), t: fc.nat(n), rec: fc.boolean() }),
+  fc.record({ k: fc.constant("exit" as const), a: fc.nat(n) }),
+  fc.record({ k: fc.constant("hand" as const), a: fc.nat(n) }),
+  fc.record({ k: fc.constant("status" as const), a: fc.nat(n) }),
+  fc.record({ k: fc.constant("wait" as const), ms: fc.constantFrom(1000, 31000) }),
+) as fc.Arbitrary<Op>;
+
+test("I1〜I5: spawn・close・終了・手で閉じる・状態・時間の列を流しても、ツリーの形と上限が保たれる（乱数 300 列）", () => {
+  fc.assert(fc.property(fc.array(opBase(8), { maxLength: 25 }), fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 4 }), (ops, maxDepth, maxChildren) => {
+    const s = sim({ maxDepth, maxChildren });
+    for (const op of ops) { s.apply(op); checkTree(s); checkChildLimit(s); }
+  }), { numRuns: 300 });
+}, 120000);
+
+test("I1〜I5: 長さ3までの操作の列を全部流す（上限 深さ2・子2、エージェント3体まで）", () => {
+  const alphabet: Op[] = [];
+  for (let a = 0; a < 3; a++) {
+    alphabet.push({ k: "spawn", a }, { k: "exit", a }, { k: "hand", a });
+    for (const rec of [false, true]) alphabet.push({ k: "close", a, t: a + 1, rec });
+  }
+  alphabet.push({ k: "wait", ms: 31000 });
+  let count = 0;
+  const run = (prefix: Op[]) => {
+    const s = sim({ maxDepth: 2, maxChildren: 2 });
+    for (const op of prefix) { s.apply(op); checkTree(s); checkChildLimit(s); }
+    count++;
+  };
+  const walk = (prefix: Op[], left: number) => {
+    run(prefix);
+    if (left === 0) return;
+    for (const op of alphabet) walk([...prefix, op], left - 1);
+  };
+  walk([], 3);
+  const n = alphabet.length;
+  expect(count).toBe(1 + n + n ** 2 + n ** 3);
+  console.log(`exhaustive sequences: ${count}`);
+}, 600000);
+
+// ---------- 反例（いまのコードで成り立たない） ----------
+
+test.failing("I5 の反例: 子の上限は spawn のときにしか見ないので、終わった子を claude -r で起こすと上限を超える", () => {
+  const s = sim({ maxChildren: 1 });
+  const steps: Op[] = [
+    { k: "spawn", a: 0 }, // 子 A
+    { k: "exit", a: 1 }, // A の claude が終わる（ペインはシェルに戻る）
+    { k: "wait", ms: 31000 }, // A は starting から exited になる
+    { k: "spawn", a: 0 }, // A は動いていないので、子 B を作れる
+    { k: "resume", a: 1 }, // 人が A のペインで claude -r する
+  ];
+  for (const op of steps) s.apply(op);
+  checkChildLimit(s);
+});
+
+test.failing("I6 の反例: 名前は一意でない。/rename や同じ名前の根で重なり、親が自分の子を close_child できなくなる", () => {
+  const s = sim();
+  s.apply({ k: "spawn", a: 0, name: "worker" });
+  // 人が別のセッションを開いて同じ名前にする（Claude Code の /rename）
+  s.apply({ k: "root", name: "worker" });
+  const root = s.agents()[0];
+  const kid = s.reg().agents[root.children[0]];
+  expect(kid.name).toBe("worker");
+  const core = createCore(s.f.worldAs(s.f.sessions.get(root.sessionId)!));
+  // 自分の子「worker」を閉じたいが、findByName は新しいほうの根を返す
+  expect(core.closeChild({ name: "worker" })).toContain("閉じた: worker");
+});
+
+test.failing("I6 の反例（並行）: 別々の親が同じ名前で同時に spawn すると、どちらも同じ名前になる", () => {
+  const f = fakeWorld();
+  const a = f.openRoot("a"), b = f.openRoot("b");
+  const coreB = createCore(f.worldAs(b));
+  coreB.resolveSelf();
+  // a の MCP が分割している間に、b の MCP が同じ名前で spawn する（名前の空きはロックの外で決めている）
+  const wa: World = { ...f.worldAs(a), split: (p) => { coreB.spawnChild(coreB.resolveSelf(), { title: "t", task: "x", name: "worker" }); return f.world.split(p); } };
+  const coreA = createCore(wa);
+  coreA.spawnChild(coreA.resolveSelf(), { title: "t", task: "x", name: "worker" });
+  const names = Object.values(coreA.store.load().agents).map((r) => r.name);
+  expect(names.filter((n) => n === "worker").length).toBe(1);
+});
+
+test.failing("I4 の反例: fork したセッションはレジストリに無いので深さ0の根として登録され、深さの上限をすり抜ける", () => {
+  const s = sim({ maxDepth: 2 });
+  s.apply({ k: "spawn", a: 0 });
+  s.apply({ k: "wait", ms: 1000 });
+  s.apply({ k: "spawn", a: 1 }); // 孫（深さ2）
+  s.apply({ k: "wait", ms: 1000 });
+  const grand = s.agents().find((r) => r.depth === 2)!;
+  // 孫のペインで fork したセッション（新しい sessionId、裏の pty。ペインは孫のペインに解決する）
+  const fork = { host: "claude" as const, pid: 99999, sessionId: "fork0000-0000-4000-8000-000000000000", cwd: s.f.stateDir, name: "fork" };
+  s.f.alive.add(fork.pid);
+  s.f.sessions.set(fork.sessionId, fork);
+  s.f.setPaneOf(fork.pid, grand.tty);
+  const core = createCore(s.f.worldAs(fork));
+  const me = core.resolveSelf().rec;
+  // fork は孫のペインにいるので、深さ2より浅くは数えないはず
+  expect(me.depth).toBeGreaterThanOrEqual(grand.depth);
+});
+
+test.failing("I7 の反例: close_child はレジストリのロックを持ったまま kill を待つので、他のエージェントのロック待ち（10秒）を超える", () => {
+  const f = fakeWorld({ ignoreSigterm: true });
+  const root = f.openRoot("p");
+  f.actAs(root);
+  const core = createCore(f.world);
+  for (let i = 0; i < 2; i++) core.spawnChild(core.resolveSelf(), { title: "t", task: "x" });
+  const kids = core.store.load().agents[root.sessionId].children;
+  // 子の下に孫を3人ずつ作る（子として動かす）。SIGTERM で終わらないと1体3秒待つので、4体で12秒
+  for (const k of kids) {
+    const c = createCore(f.worldAs(f.sessions.get(k)!));
+    for (let i = 0; i < 3; i++) c.spawnChild(c.resolveSelf(), { title: "g", task: "x" });
+  }
+  // ロックを持っている間に進んだ時間を数える
+  let held = 0;
+  const lockDir = join(f.stateDir, "agents.lock");
+  const sleep = f.world.sleep;
+  f.world.sleep = (ms) => { if (existsSync(lockDir)) held += ms; sleep(ms); };
+  const name = core.store.load().agents[kids[0]].name;
+  core.closeChild({ name, recursive: true });
+  expect(held).toBeLessThanOrEqual(LOCK_WAIT_MS);
+});
+
+test.failing("I8 の反例: ロックを持ったまま MCP が落ちると agents.lock が残り、それ以降の書き込みが全部失敗する", () => {
+  const f = fakeWorld();
+  mkdirSync(join(f.stateDir, "agents.lock")); // 落ちたプロセスが残したロック
+  const store = registryStore(f.stateDir, (ms) => Bun.sleepSync(ms), 200);
+  expect(() => store.update(() => 1)).not.toThrow();
+});
+
+test.failing("I9 の反例: 一覧の3つの Apple event の間にペインが1枚閉じて1枚開くと、数は合ったまま id と tty の組がずれる", () => {
+  // ids を聞いた後に B が閉じて C が開き、ttys と names はその後に聞いた
+  const out = ["2", ["A", "B"].join("\u001f"), ["/dev/ttys001", "/dev/ttys003"].join("\u001f"), ["a", "c"].join("\u001f")].join("\u001e");
+  const got = parseTerminals(out);
+  // B の tty は /dev/ttys002 だった。食い違いは MISMATCH として取り直させるべき
+  expect(got === "MISMATCH" || (got as any[]).find((t) => t.id === "B")?.tty === "/dev/ttys002").toBe(true);
+});
+
+test.failing("I10 の反例: 深さの上限の既定は3で、CLAUDE.md の「孫（深さ2）まで」とずれている", () => {
+  expect(realWorld({}).maxDepth).toBeLessThanOrEqual(2);
+});
+
+// ---------- ペイン一覧の読み取り ----------
+
+const US = "\u001f", RS = "\u001e";
+const fmt = (ts: { id: string; tty: string; title: string }[]) =>
+  [String(ts.length), ts.map((t) => t.id).join(US), ts.map((t) => t.tty).join(US), ts.map((t) => t.title).join(US)].join(RS);
+// 名前は US と RS を含まないと仮定する（Specter が名前の制御文字を落とすかは確かめていない）
+const title = fc.string({ unit: "binary", maxLength: 30 }).filter((s) => !s.includes(US) && !s.includes(RS));
+const termsArb = fc.array(fc.record({ id: fc.uuid(), tty: fc.integer({ min: 0, max: 999 }).map((n) => `/dev/ttys${String(n).padStart(3, "0")}`), title }), { maxLength: 30 });
+
+test("I11: ペインの名前にタブ・改行・カンマがあっても、一覧の読み取りは元の組に戻る（乱数 1000 件）", () => {
+  fc.assert(fc.property(termsArb, (ts) => { expect(parseTerminals(fmt(ts))).toEqual(ts); }), { numRuns: 1000 });
+});
+
+test.failing("I11 の反例（41f94eea0 の読み方）: 名前に改行かタブがあると、ペインの組を読み違える", () => {
+  // 41f94eea0 の specterTerminals: 1枚ずつ id TAB tty TAB 名前 LF でつなぎ、LF と TAB で分ける
+  const old = (out: string) => out.split("\n").filter(Boolean).map((l) => { const [id, tty, ...rest] = l.split("\t"); return { id, tty, title: rest.join("\t") }; });
+  fc.assert(fc.property(termsArb, (ts) => {
+    expect(old(ts.map((t) => `${t.id}\t${t.tty}\t${t.title}\n`).join(""))).toEqual(ts);
+  }), { numRuns: 1000 });
+});
