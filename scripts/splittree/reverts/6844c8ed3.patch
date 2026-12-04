@@ -1,0 +1,12 @@
+diff --git a/macos/Sources/Features/Splits/SplitTree.swift b/macos/Sources/Features/Splits/SplitTree.swift
+index 467f4e19f..3e44dc832 100644
+--- a/macos/Sources/Features/Splits/SplitTree.swift
++++ b/macos/Sources/Features/Splits/SplitTree.swift
+@@ -178,7 +178,6 @@ extension SplitTree {
+     /// 1:1:1 instead of 2:1:1.
+     func insertingEqualized(view: ViewType, at: ViewType, direction: NewDirection) throws -> Self {
+         try inserting(view: view, at: at, direction: direction)
+-            .equalizingSegments(around: view, along: direction.splitDirection)
+     }
+ 
+     /// Even out the run of `direction` splits directly above `view` (see
