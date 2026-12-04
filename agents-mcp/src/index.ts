@@ -157,3 +157,5 @@ if (IN_SPECTER) {
 }
 
 await server.connect(new StdioServerTransport());
+// 応答できるようになってから、自分とペインを先に求めておく。失敗しても道具を呼んだときに同じ失敗を返す
+if (IN_SPECTER) setTimeout(() => { try { core.warm(); } catch {} }, 0);

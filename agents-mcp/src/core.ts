@@ -163,20 +163,28 @@ export function createCore(w: World) {
     return () => (t ??= w.terminals());
   };
 
+  // 自分のペインと権限モードを求めて覚える。求めたときに取ったペイン一覧も返す
+  function pane(own: SessionInfo): Term[] | undefined {
+    if (paneCache && paneCache.pid === own.pid && paneCache.host === own.host) return undefined;
+    const terminals = w.terminals();
+    const { term, tty } = w.findPane(own, terminals);
+    paneCache = { pid: own.pid, host: own.host, termId: term.id, tty, permissionMode: w.permissionMode(own) };
+    return terminals;
+  }
+
+  // 起動直後に、自分とペインを先に求めておく（子は起動してすぐ whoami を呼ぶので、その待ちを減らす）。レジストリには書かない
+  function warm(): void {
+    if (!w.inSpecter) return;
+    const own = findOwn();
+    if (own) pane(own);
+  }
+
   function resolveSelf(): Self {
     if (!w.inSpecter) throw new NotInSpecter("このセッションは Specter の中で動いていない。分割ペインの操作は Specter の中でだけ使える");
     const own = findOwn();
     if (!own) throw new Error("この MCP を起動したエージェントのセッションが見つからない（claude の ~/.claude/sessions も、grok の開いているセッションファイルも無かった）");
-    let terms: () => Term[];
-    if (!paneCache || paneCache.pid !== own.pid || paneCache.host !== own.host) {
-      const terminals = w.terminals();
-      const { term, tty } = w.findPane(own, terminals);
-      paneCache = { pid: own.pid, host: own.host, termId: term.id, tty, permissionMode: w.permissionMode(own) };
-      terms = lazyTerms(terminals);
-    } else {
-      terms = lazyTerms();
-    }
-    const { termId, tty, permissionMode } = paneCache;
+    const terms = lazyTerms(pane(own));
+    const { termId, tty, permissionMode } = paneCache!;
 
     // 記録が今の状態と同じなら、ロックを取って書き直さない
     const cur = store.load().agents[own.sessionId];
@@ -438,7 +446,7 @@ export function createCore(w: World) {
     return `${a.name} のペインにフォーカスした`;
   }
 
-  return { store, resolveSelf, whoami, spawnChild, closeChild, listTree, inspectAgent, setStatus, focusAgent, findOwn };
+  return { store, warm, resolveSelf, whoami, spawnChild, closeChild, listTree, inspectAgent, setStatus, focusAgent, findOwn };
 }
 
 export type Core = ReturnType<typeof createCore>;
