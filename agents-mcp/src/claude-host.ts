@@ -42,7 +42,7 @@ export function readClaudeSessions(): Map<string, SessionInfo> {
   return map;
 }
 
-function sessionByPid(pid: number): SessionInfo | null {
+export function claudeSessionByPid(pid: number): SessionInfo | null {
   const p = join(SESSIONS_DIR, `${pid}.json`);
   if (!existsSync(p)) return null;
   try {
@@ -55,7 +55,7 @@ function sessionByPid(pid: number): SessionInfo | null {
 // MCP の祖先から、claude のセッションファイルがあるプロセスを探す。
 export function findOwnClaude(startPid: number): SessionInfo | null {
   for (const pid of ancestorPids(startPid)) {
-    const s = sessionByPid(pid);
+    const s = claudeSessionByPid(pid);
     if (s) return s;
   }
   return null;

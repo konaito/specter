@@ -1,0 +1,25 @@
+import { expect, test } from "bun:test";
+import { parseTerminals } from "./terminals.ts";
+
+const RS = "\u001e", US = "\u001f";
+
+test("一覧を id・tty・名前の組にする。名前のカンマ、タブ、改行はそのまま残す", () => {
+  const out = ["2", ["A", "B"].join(US), ["/dev/ttys001", "/dev/ttys002"].join(US), ["a, b\tc", "x\ny"].join(US)].join(RS);
+  expect(parseTerminals(out)).toEqual([
+    { id: "A", tty: "/dev/ttys001", title: "a, b\tc" },
+    { id: "B", tty: "/dev/ttys002", title: "x\ny" },
+  ]);
+});
+
+test("ペインが無ければ空", () => {
+  expect(parseTerminals(["0", "", "", ""].join(RS))).toEqual([]);
+});
+
+test("数が合わなければ MISMATCH（取り直させる）", () => {
+  expect(parseTerminals(["2", "A", "/dev/ttys001", "a"].join(RS))).toBe("MISMATCH");
+  expect(parseTerminals("MISMATCH")).toBe("MISMATCH");
+});
+
+test("読めない出力は投げる", () => {
+  expect(() => parseTerminals("garbage")).toThrow();
+});

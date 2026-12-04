@@ -16,17 +16,18 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import {
-  existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmdirSync,
+  existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmdirSync, statSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { PERMISSION_MODES, type HostKind, type PermissionMode, type SessionInfo } from "./host.ts";
-import { claudeChildCommand, claudePermissionMode, findOwnClaude, readClaudeSessions, summarizeClaudeTranscript } from "./claude-host.ts";
+import { claudeChildCommand, claudePermissionMode, claudeSessionByPid, findOwnClaude, readClaudeSessions, summarizeClaudeTranscript } from "./claude-host.ts";
 import { findOwnGrok, grokPermissionModeOf } from "./grok-host.ts";
 import { readNodeName, withFromLine } from "./from-line.ts";
 import { pidAlive } from "./proc.ts";
 import { NotInSpecter, findPane } from "./pane.ts";
+import { parseTerminals, terminalsScript, type Term } from "./terminals.ts";
 
 const BUNDLE_ID = "jp.fybe.specter";
 const HOME = homedir();
@@ -100,10 +101,29 @@ function sleepMs(ms: number) { Bun.sleepSync(ms); }
 
 // ---------- レジストリ（排他つき） ----------
 
-function loadRegistry(): Registry {
+// 読むだけの呼び出しのために、最後に読んだ（書いた）レジストリをファイルの同一性で覚えておく。
+// 書き込みは一時ファイルからの rename なので、書くたびに inode が変わる。inode・mtime・大きさが同じなら中身も同じとみなす。
+// 返すオブジェクトは共有なので、loadRegistry の結果は書き換えない（書き換えは withRegistry の中だけ）。
+let registryCache: { key: string; reg: Registry } | null = null;
+
+function registryKey(): string | null {
+  try { const st = statSync(REGISTRY, { bigint: true }); return `${st.ino}:${st.mtimeNs}:${st.size}`; }
+  catch { return null; }
+}
+
+function parseRegistryFile(): Registry {
   if (!existsSync(REGISTRY)) return { version: 1, agents: {} };
   try { return JSON.parse(readFileSync(REGISTRY, "utf8")); }
   catch { throw new Error(`${REGISTRY} が読めない。壊れていないか確かめて`); }
+}
+
+function loadRegistry(): Registry {
+  const key = registryKey();
+  if (key && registryCache?.key === key) return registryCache.reg;
+  const reg = parseRegistryFile();
+  // 読む前と後で同じファイルのときだけ覚える（読んでいる間に書き換わった分を取り違えない）
+  if (key && registryKey() === key) registryCache = { key, reg };
+  return reg;
 }
 
 function withRegistry<T>(fn: (reg: Registry) => T): T {
@@ -117,11 +137,13 @@ function withRegistry<T>(fn: (reg: Registry) => T): T {
     }
   }
   try {
-    const reg = loadRegistry();
+    const reg = parseRegistryFile();
     const result = fn(reg);
     const tmp = `${REGISTRY}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(reg, null, 2));
     renameSync(tmp, REGISTRY);
+    const key = registryKey();
+    registryCache = key ? { key, reg } : null;
     return result;
   } finally {
     try { rmdirSync(LOCK_DIR); } catch {}
@@ -143,46 +165,68 @@ function inSpecterEnv(): boolean {
   return (process.env.GHOSTTY_BIN_DIR ?? "").includes("Specter.app") || process.env.__CFBundleIdentifier === BUNDLE_ID;
 }
 
-function specterRunning(): boolean {
-  // `tell application id` は起動していないアプリを立ち上げてしまうので、先に確かめる。
-  return sh("/usr/bin/osascript", ["-e", `application id "${BUNDLE_ID}" is running`]).out === "true";
-}
 
-type Term = { id: string; tty: string; title: string };
 
 function specterTerminals(): Term[] {
-  // tell の中の tab は Specter の「タブ」クラスと解釈されるので、区切り文字は tell の外で作る
-  const out = osa(`set TB to character id 9
-set LF to character id 10
-tell application id "${BUNDLE_ID}"
-  set acc to ""
-  repeat with t in every terminal
-    set acc to acc & (id of t) & TB & (tty of t) & TB & (name of t) & LF
-  end repeat
-  return acc
-end tell`);
-  return out.split("\n").filter(Boolean).map((l) => {
-    const [id, tty, ...rest] = l.split("\t");
-    return { id, tty, title: rest.join("\t") };
-  });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const out = osa(terminalsScript(BUNDLE_ID));
+    if (out === "NOT_RUNNING") throw new NotInSpecter("Specter が起動していない");
+    const t = parseTerminals(out);
+    if (t !== "MISMATCH") return t;
+  }
+  throw new Error("Specter のペインの一覧が3回とも食い違った（id・tty・名前の数が合わない）");
 }
 
 // ---------- 自分の特定 ----------
 
-type Self = { rec: AgentRecord; session: SessionInfo; terminals: Term[] };
+// terms() はペインの一覧。Apple event が要るので、必要になった呼び出しの中で1回だけ取る。
+type Self = { rec: AgentRecord; session: SessionInfo; terms: () => Term[] };
+
+// 自分（MCP を起動した claude）は MCP が生きている間は変わらない。見つけた pid を覚え、
+// 次からはその pid のセッションファイルだけを読み直す（/rename で名前が変わるので毎回読む）。
+// 祖先を ps でたどるのは、覚えた pid が消えたか、セッションファイルが無くなったときだけ。
+let ownClaudePid: number | null = null;
 
 function findOwn(): SessionInfo | null {
-  return findOwnClaude(process.ppid) ?? findOwnGrok(process.ppid);
+  if (ownClaudePid !== null && process.ppid !== 1 && pidAlive(ownClaudePid)) {
+    const s = claudeSessionByPid(ownClaudePid);
+    if (s) return s;
+  }
+  const c = findOwnClaude(process.ppid);
+  ownClaudePid = c ? c.pid : null;
+  return c ?? findOwnGrok(process.ppid);
+}
+
+// ペインの特定と権限モードは、自分の pid ごとに1回だけ求める（ペインも起動時の引数も pid が生きている間は変わらない）。
+let paneCache: { pid: number; host: HostKind; termId: string; tty: string; permissionMode: PermissionMode } | null = null;
+
+function lazyTerms(initial?: Term[]): () => Term[] {
+  let t = initial;
+  return () => (t ??= specterTerminals());
 }
 
 function resolveSelf(): Self {
   if (!inSpecterEnv()) throw new NotInSpecter("このセッションは Specter の中で動いていない。分割ペインの操作は Specter の中でだけ使える");
-  if (!specterRunning()) throw new NotInSpecter("Specter が起動していない");
   const own = findOwn();
   if (!own) throw new Error("この MCP を起動したエージェントのセッションが見つからない（claude の ~/.claude/sessions も、grok の開いているセッションファイルも無かった）");
-  const terminals = specterTerminals();
-  const { term, tty } = findPane(own.host, own.pid, terminals);
-  const permissionMode = own.host === "grok" ? grokPermissionModeOf(own.pid) : claudePermissionMode(own.pid);
+  let terms: () => Term[];
+  if (!paneCache || paneCache.pid !== own.pid || paneCache.host !== own.host) {
+    const terminals = specterTerminals();
+    const { term, tty } = findPane(own.host, own.pid, terminals);
+    const permissionMode = own.host === "grok" ? grokPermissionModeOf(own.pid) : claudePermissionMode(own.pid);
+    paneCache = { pid: own.pid, host: own.host, termId: term.id, tty, permissionMode };
+    terms = lazyTerms(terminals);
+  } else {
+    terms = lazyTerms();
+  }
+  const { termId, tty, permissionMode } = paneCache;
+
+  // 記録が今の状態と同じなら、ロックを取って書き直さない
+  const cur = loadRegistry().agents[own.sessionId];
+  if (cur && cur.closedAt === undefined && cur.host === own.host && cur.terminalId === termId && cur.tty === tty
+    && (!own.name || cur.name === own.name)) {
+    return { rec: structuredClone(cur), session: own, terms };
+  }
 
   const rec = withRegistry((reg) => {
     let r = reg.agents[own.sessionId];
@@ -190,7 +234,7 @@ function resolveSelf(): Self {
       // MCP から起動されていない＝人が開いたセッション。ツリーの根として登録する。
       r = {
         sessionId: own.sessionId, name: own.name ?? "root", parent: null, children: [],
-        depth: 0, terminalId: term.id, tty, title: "（人が開いたセッション）", task: "",
+        depth: 0, terminalId: termId, tty, title: "（人が開いたセッション）", task: "",
         cwd: own.cwd, permissionMode, host: own.host, createdAt: new Date().toISOString(),
       };
       reg.agents[r.sessionId] = r;
@@ -198,25 +242,26 @@ function resolveSelf(): Self {
     // 名前は /rename で変わりうるので、今の名前に合わせる
     if (own.name) r.name = own.name;
     r.host = own.host;
-    r.terminalId = term.id;
+    r.terminalId = termId;
     r.tty = tty;
     delete r.closedAt;
     return structuredClone(r);
   });
-  return { rec, session: own, terminals };
+  return { rec, session: own, terms };
 }
 
 // ---------- 生死と状態 ----------
 
 type Liveness = "busy" | "idle" | "shell" | "starting" | "exited" | "closed";
 
-function liveness(r: AgentRecord, sessions: Map<string, SessionInfo>, terms: Term[]): { state: Liveness; session?: SessionInfo } {
-  const termAlive = terms.some((t) => t.id === r.terminalId);
+function liveness(r: AgentRecord, sessions: Map<string, SessionInfo>, terms: () => Term[]): { state: Liveness; session?: SessionInfo } {
   const s = sessions.get(r.sessionId);
   if (s) {
     const st = (s.status ?? "idle") as Liveness;
     return { state: ["busy", "idle", "shell"].includes(st) ? st : "idle", session: s };
   }
+  // セッションが無いときだけペインの有無を見る（ここで初めて Apple event を送る）
+  const termAlive = terms().some((t) => t.id === r.terminalId);
   if (!termAlive) return { state: "closed" };
   // ペインはあるがセッションが無い: 起動直後か、claude が終わってシェルに戻った
   if (r.closedAt === undefined && Date.now() - Date.parse(r.createdAt) < 30000) return { state: "starting" };
@@ -284,6 +329,8 @@ ${reportLine}
 function spawnChild(self: Self, a: {
   title: string; task: string; name?: string; cwd?: string; permission_mode?: PermissionMode; model?: string;
 }) {
+  // 分割の AppleScript は起動していない Specter を立ち上げてしまうので、先にペインの一覧で起動を確かめる
+  self.terms();
   const sessions = liveSessions(self);
   const reg0 = loadRegistry();
   const me = reg0.agents[self.rec.sessionId];
@@ -293,7 +340,7 @@ function spawnChild(self: Self, a: {
   }
   const liveKids = me.children
     .map((id) => reg0.agents[id])
-    .filter((c): c is AgentRecord => !!c && isLive(liveness(c, sessions, self.terminals).state));
+    .filter((c): c is AgentRecord => !!c && isLive(liveness(c, sessions, self.terms).state));
   if (liveKids.length >= MAX_CHILDREN) {
     throw new Error(`同時に動かせる子の上限（${MAX_CHILDREN}）に達している。終わった子を close_child で閉じてから作って`);
   }
@@ -362,9 +409,10 @@ end tell`);
 
   // 起動を待つ（セッションファイルが出るまで）
   let started = false;
-  for (let i = 0; i < 40; i++) {
+  // 20秒まで待つ。間隔を細かくして、セッションが出た直後に返す
+  for (let i = 0; i < 400; i++) {
     if (readClaudeSessions().has(sessionId)) { started = true; break; }
-    sleepMs(500);
+    sleepMs(50);
   }
   return { rec, anchor, direction, started, equalized };
 }
@@ -387,7 +435,7 @@ function equalizeAfterClose(closedTerminalIds: string[], targets: string[]): boo
   } catch { return false; }
 }
 
-function closeAgent(target: AgentRecord, recursive: boolean, reg: Registry, sessions: Map<string, SessionInfo>, terms: Term[]): string[] {
+function closeAgent(target: AgentRecord, recursive: boolean, reg: Registry, sessions: Map<string, SessionInfo>, terms: () => Term[]): string[] {
   const done: string[] = [];
   if (recursive) {
     for (const cid of target.children) {
@@ -398,9 +446,10 @@ function closeAgent(target: AgentRecord, recursive: boolean, reg: Registry, sess
   const s = sessions.get(target.sessionId);
   if (s && pidAlive(s.pid)) {
     try { process.kill(s.pid, "SIGTERM"); } catch {}
-    for (let i = 0; i < 20 && pidAlive(s.pid); i++) sleepMs(150);
+    // 3秒まで待つ。間隔を細かくして、終わった直後に次へ進む
+    for (let i = 0; i < 150 && pidAlive(s.pid); i++) sleepMs(20);
   }
-  if (terms.some((t) => t.id === target.terminalId)) {
+  if (terms().some((t) => t.id === target.terminalId)) {
     try { osa(`tell application id "${BUNDLE_ID}" to close (first terminal whose id is ${asStr(target.terminalId)})`); } catch {}
   }
   target.closedAt = new Date().toISOString();
@@ -410,7 +459,7 @@ function closeAgent(target: AgentRecord, recursive: boolean, reg: Registry, sess
 
 // ---------- 表示 ----------
 
-function renderTree(reg: Registry, rootId: string, meId: string, sessions: Map<string, SessionInfo>, terms: Term[], showClosed: boolean): string {
+function renderTree(reg: Registry, rootId: string, meId: string, sessions: Map<string, SessionInfo>, terms: () => Term[], showClosed: boolean): string {
   const lines: string[] = [];
   const walk = (id: string, prefix: string, last: boolean, isRoot: boolean) => {
     const r = reg.agents[id];
@@ -489,10 +538,10 @@ if (IN_SPECTER) {
       const parent = me.parent ? reg.agents[me.parent] : undefined;
       const kids = me.children.map((id) => reg.agents[id]).filter(Boolean) as AgentRecord[];
       const kidLines = kids.map((k) => {
-        const lv = liveness(k, sessions, self.terminals);
+        const lv = liveness(k, sessions, self.terms);
         return `  - ${k.name} [${lv.state}]「${k.title}」${k.selfStatus ? ` 〔${k.selfStatus.state}: ${k.selfStatus.note}〕` : ""}`;
       });
-      const live = kids.filter((k) => isLive(liveness(k, sessions, self.terminals).state)).length;
+      const live = kids.filter((k) => isLive(liveness(k, sessions, self.terms).state)).length;
       const canSpawn = me.depth + 1 > MAX_DEPTH ? 0 : Math.max(0, MAX_CHILDREN - live);
       const siblings = parent ? parent.children.filter((id) => id !== me.sessionId).map((id) => reg.agents[id]?.name).filter(Boolean) : [];
       return text([
@@ -511,7 +560,7 @@ if (IN_SPECTER) {
         `子（${kids.length}人、動いているのは${live}人）:`,
         ...(kidLines.length ? kidLines : ["  なし"]),
         `あと作れる子: ${canSpawn}人${me.depth + 1 > MAX_DEPTH ? "（深さの上限なので作れない）" : ""}`,
-        `次に子を作ると: ${live === 0 ? "自分のペインの下に分割" : `直前の子 ${kids.filter((k) => isLive(liveness(k, sessions, self.terminals).state)).at(-1)?.name} の右に分割`}`,
+        `次に子を作ると: ${live === 0 ? "自分のペインの下に分割" : `直前の子 ${kids.filter((k) => isLive(liveness(k, sessions, self.terms).state)).at(-1)?.name} の右に分割`}`,
       ].filter(Boolean).join("\n"));
     } catch (e) { return fail(e); }
   });
@@ -564,7 +613,7 @@ if (IN_SPECTER) {
       const reg = loadRegistry();
       const sessions = liveSessions(self);
       const root = lineage(reg, reg.agents[self.rec.sessionId])[0];
-      return text(renderTree(reg, root.sessionId, self.rec.sessionId, sessions, self.terminals, !!a.include_closed));
+      return text(renderTree(reg, root.sessionId, self.rec.sessionId, sessions, self.terms, !!a.include_closed));
     } catch (e) { return fail(e); }
   });
 
@@ -583,7 +632,7 @@ if (IN_SPECTER) {
       const r = findByName(reg, a.name);
       if (!r) return fail(`「${a.name}」はツリーに無い。list_tree で名前を確かめて`);
       const sessions = liveSessions(self);
-      const lv = liveness(r, sessions, self.terminals);
+      const lv = liveness(r, sessions, self.terms);
       const t = summarizeClaudeTranscript(r.sessionId, a.tail ?? 15);
       const rel = r.sessionId === self.rec.sessionId ? "自分" : isDescendant(reg, self.rec.sessionId, r) ? "子孫" : "子孫ではない";
       return text([
@@ -631,13 +680,13 @@ if (IN_SPECTER) {
         const r = findByName(reg, a.name);
         if (!r) throw new Error(`「${a.name}」はツリーに無い`);
         if (!isDescendant(reg, self.rec.sessionId, r)) throw new Error(`「${a.name}」は自分の子孫ではないので閉じられない`);
-        const liveKids = r.children.map((c) => reg.agents[c]).filter((c) => c && isLive(liveness(c, sessions, self.terminals).state));
+        const liveKids = r.children.map((c) => reg.agents[c]).filter((c) => c && isLive(liveness(c, sessions, self.terms).state));
         if (liveKids.length && !a.recursive) {
           throw new Error(`「${a.name}」にはまだ動いている子がいる（${liveKids.map((c) => c!.name).join(", ")}）。まとめて閉じるなら recursive: true`);
         }
         const ids = [r, ...(a.recursive ? descendants(reg, r) : [])].map((x) => x.terminalId);
         const parentTerm = r.parent ? reg.agents[r.parent]?.terminalId : undefined;
-        return { names: closeAgent(r, !!a.recursive, reg, sessions, self.terminals), ids, parentTerm };
+        return { names: closeAgent(r, !!a.recursive, reg, sessions, self.terms), ids, parentTerm };
       });
       // 閉じた子の親のペイン（無ければ自分のペイン）があるタブの幅をそろえる
       const equalized = equalizeAfterClose(closed.ids, [closed.parentTerm, self.rec.terminalId].filter((x): x is string => !!x));
@@ -654,7 +703,7 @@ if (IN_SPECTER) {
       const self = resolveSelf();
       const r = findByName(loadRegistry(), a.name);
       if (!r) return fail(`「${a.name}」はツリーに無い`);
-      if (!self.terminals.some((t) => t.id === r.terminalId)) return fail(`「${a.name}」のペインはもう無い`);
+      if (!self.terms().some((t) => t.id === r.terminalId)) return fail(`「${a.name}」のペインはもう無い`);
       osa(`tell application id "${BUNDLE_ID}" to focus (first terminal whose id is ${asStr(r.terminalId)})`);
       return text(`${a.name} のペインにフォーカスした`);
     } catch (e) { return fail(e); }
