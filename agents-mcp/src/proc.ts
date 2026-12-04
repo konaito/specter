@@ -1,9 +1,10 @@
 // プロセスの親と引数。ホストの特定で使う。
 import { spawnSync } from "node:child_process";
 
-function sh(cmd: string, args: string[]): { ok: boolean; out: string } {
-  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 20000 });
-  return { ok: r.status === 0, out: (r.stdout ?? "").trim() };
+export function sh(cmd: string, args: string[], input?: string, timeoutMs = 20000): { ok: boolean; out: string; err: string; timedOut: boolean } {
+  const r = spawnSync(cmd, args, { input, encoding: "utf8", timeout: timeoutMs });
+  const timedOut = r.status === null && (r.signal === "SIGTERM" || (r.error as any)?.code === "ETIMEDOUT");
+  return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim(), timedOut };
 }
 
 export function pidAlive(pid: number): boolean {

@@ -242,12 +242,10 @@ export function createCore(w: World) {
     const sessions = liveSessions(self);
     const parent = me.parent ? reg.agents[me.parent] : undefined;
     const kids = me.children.map((id) => reg.agents[id]).filter(Boolean) as AgentRecord[];
-    const kidLines = kids.map((k) => {
-      const l = lv(k, sessions, self.terms);
-      const st = store.statusOf(k);
-      return `  - ${k.name} [${l.state}]「${k.title}」${st ? ` 〔${st.state}: ${st.note}〕` : ""}`;
-    });
-    const live = kids.filter((k) => isLive(lv(k, sessions, self.terms).state)).length;
+    const states = kids.map((k) => lv(k, sessions, self.terms).state);
+    const kidLines = kids.map((k, i) => { const st = store.statusOf(k); return `  - ${k.name} [${states[i]}]「${k.title}」${st ? ` 〔${st.state}: ${st.note}〕` : ""}`; });
+    const liveKids = kids.filter((_, i) => isLive(states[i]));
+    const live = liveKids.length;
     const canSpawn = me.depth + 1 > MAX_DEPTH ? 0 : Math.max(0, MAX_CHILDREN - live);
     const myStatus = store.statusOf(me);
     const siblings = parent ? parent.children.filter((id) => id !== me.sessionId).map((id) => reg.agents[id]?.name).filter(Boolean) : [];
@@ -267,7 +265,7 @@ export function createCore(w: World) {
       `子（${kids.length}人、動いているのは${live}人）:`,
       ...(kidLines.length ? kidLines : ["  なし"]),
       `あと作れる子: ${canSpawn}人${me.depth + 1 > MAX_DEPTH ? "（深さの上限なので作れない）" : ""}`,
-      `次に子を作ると: ${live === 0 ? "自分のペインの下に分割" : `直前の子 ${kids.filter((k) => isLive(lv(k, sessions, self.terms).state)).at(-1)?.name} の右に分割`}`,
+      `次に子を作ると: ${live === 0 ? "自分のペインの下に分割" : `直前の子 ${liveKids.at(-1)?.name} の右に分割`}`,
     ].filter(Boolean).join("\n");
   }
 

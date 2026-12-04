@@ -1,12 +1,11 @@
 // 本物の World。Specter は AppleScript（osascript）で、セッションは Claude / Grok のファイルとプロセスで扱う。
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { claudeChildCommand, claudePermissionMode, claudeSessionByPid, findOwnClaude, readClaudeSessions, summarizeClaudeTranscript } from "./claude-host.ts";
 import { findOwnGrok, grokPermissionModeOf } from "./grok-host.ts";
 import { readNodeName } from "./from-line.ts";
-import { pidAlive } from "./proc.ts";
+import { pidAlive, sh } from "./proc.ts";
 import { NotInSpecter, findPane } from "./pane.ts";
 import type { Direction, Term, World } from "./core.ts";
 
@@ -71,23 +70,12 @@ ${tellSpecter(bundleId)}
 end tell`;
 }
 
-export function equalizeScript(terminalId: string, bundleId = BUNDLE_ID): string {
-  return `${tellSpecter(bundleId)} to perform action "equalize_splits" on (first terminal whose id is ${asStr(terminalId)})`;
-}
-
-export function closeScript(terminalId: string, bundleId = BUNDLE_ID): string {
-  return `${tellSpecter(bundleId)} to close (first terminal whose id is ${asStr(terminalId)})`;
-}
-
-export function focusScript(terminalId: string, bundleId = BUNDLE_ID): string {
-  return `${tellSpecter(bundleId)} to focus (first terminal whose id is ${asStr(terminalId)})`;
-}
-
-function sh(cmd: string, args: string[], input?: string, timeoutMs = 20000): { ok: boolean; out: string; err: string; timedOut: boolean } {
-  const r = spawnSync(cmd, args, { input, encoding: "utf8", timeout: timeoutMs });
-  const timedOut = r.status === null && (r.signal === "SIGTERM" || (r.error as any)?.code === "ETIMEDOUT");
-  return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim(), timedOut };
-}
+// 1枚のペインへの1行の命令（equalize_splits、close、focus）
+const onTerminal = (verb: string) => (terminalId: string, bundleId = BUNDLE_ID) =>
+  `${tellSpecter(bundleId)} to ${verb} (first terminal whose id is ${asStr(terminalId)})`;
+export const equalizeScript = onTerminal('perform action "equalize_splits" on');
+export const closeScript = onTerminal("close");
+export const focusScript = onTerminal("focus");
 
 export function osa(script: string, timeoutMs = 15000): string {
   const r = sh("/usr/bin/osascript", ["-"], script, timeoutMs);
