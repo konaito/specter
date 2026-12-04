@@ -1,0 +1,14 @@
+# test: f5b91d7
+diff --git a/src/core.ts b/src/core.ts
+index 90e0b31e4..d0d3351b8 100644
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -133,7 +133,7 @@ export function childPrompt(task: string, parent: AgentRecord, node: string): st
+   const report = hostOf(parent) === "grok"
+     ? "終わったら最後の返答の1行目に結論を書く。SendMessage は使わない。"
+     : `終わったら SendMessage で ${parent.name} に報告して`;
+-  return withFromLine(`${task}\n\n（親 ${parent.name} からの依頼。${report}）\n`, parent.sessionId, node);
++  return `${task}\n\n（親 ${parent.name} からの依頼。${report}）\n`;
+ }
+ 
+ // ---------- 道具 ----------

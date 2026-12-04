@@ -1,0 +1,15 @@
+# test: 3dff95e
+diff --git a/src/world.ts b/src/world.ts
+index 6622d8afd..a13473402 100644
+--- a/src/world.ts
++++ b/src/world.ts
+@@ -64,9 +64,6 @@ ${tellSpecter(bundleId)}
+   set command of cfg to ${asStr(p.command)}
+   set c to split t direction ${p.direction} with configuration cfg
+   set eq to false
+-  try
+-    set eq to perform action "equalize_splits" on c
+-  end try
+   return (id of c) & TB & (tty of c) & TB & (eq as text)
+ end tell`;
+ }

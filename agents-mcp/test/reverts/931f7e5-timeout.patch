@@ -1,0 +1,14 @@
+# test: 931f7e5: osascript の時間切れ
+diff --git a/src/world.ts b/src/world.ts
+index 6622d8afd..9ac3de96b 100644
+--- a/src/world.ts
++++ b/src/world.ts
+@@ -91,7 +91,7 @@ function sh(cmd: string, args: string[], input?: string, timeoutMs = 20000): { o
+ 
+ export function osa(script: string, timeoutMs = 15000): string {
+   const r = sh("/usr/bin/osascript", ["-"], script, timeoutMs);
+-  if (r.timedOut) {
++  if (false) {
+     throw new Error(
+       "Specter が15秒以内に AppleScript に応答しなかった。Specter の中から Specter を操作するには、"
+       + "macOS の「オートメーション」で Specter に Specter の制御を許可する必要がある。"

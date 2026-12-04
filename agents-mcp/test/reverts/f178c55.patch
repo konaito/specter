@@ -1,0 +1,14 @@
+# test: f178c55
+diff --git a/src/core.ts b/src/core.ts
+index 90e0b31e4..d53879dbe 100644
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -371,7 +371,7 @@ export function createCore(w: World) {
+       return { names: closeAgent(r, !!a.recursive, reg, sessions, self.terms), ids, parentTerm };
+     });
+     // 閉じた子の親のペイン（無ければ自分のペイン）があるタブの幅をそろえる
+-    const equalized = equalizeAfterClose(closed.ids, [closed.parentTerm, self.rec.terminalId].filter((x): x is string => !!x));
++    const equalized = false;
+     return `閉じた: ${closed.names.join(", ")}${equalized ? "（残ったペインの幅をそろえた）" : ""}`;
+   }
+ 

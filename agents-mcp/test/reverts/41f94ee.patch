@@ -1,0 +1,14 @@
+# test: 41f94ee
+diff --git a/src/pane.ts b/src/pane.ts
+index 00a53d5aa..4ef7fbfbf 100644
+--- a/src/pane.ts
++++ b/src/pane.ts
+@@ -24,7 +24,7 @@ export const realProc: PaneProc = { ttyOf, ancestorPids: (start) => ancestorPids
+ export function findPane<T extends PaneTerm>(host: string, ownPid: number, terminals: T[], proc: PaneProc = realProc): { term: T; tty: string; pid: number } {
+   const byTty = new Map(terminals.map((t) => [t.tty, t]));
+   const seen: string[] = [];
+-  const pids = proc.ancestorPids(ownPid);
++  const pids: number[] = [];
+   if (pids[0] !== ownPid) pids.unshift(ownPid);
+   for (const pid of pids) {
+     const tty = proc.ttyOf(pid);

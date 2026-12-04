@@ -1,0 +1,14 @@
+# test: f28de85
+diff --git a/src/claude-host.ts b/src/claude-host.ts
+index 50d598d81..4f9ae8244 100644
+--- a/src/claude-host.ts
++++ b/src/claude-host.ts
+@@ -13,7 +13,7 @@ const CAM_BIN = join(HOME, ".cam", "bin", "cam");
+ 
+ // 子に引き継ぐと、子が「親の中の子セッション」とみなされて一覧に出ず会話記録も残らない変数。
+ const SCRUB_ENV = [
+-  "CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
++  "CLAUDECODE", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+   "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ATTENDED",
+   "CLAUDE_CODE_EXECPATH", "CODEX_COMPANION_SESSION_ID", "CLAUDE_EFFORT",
+   // 親のアカウントを引き継がないように消す。cam auto が選んだコマンドが自分で付け直す。

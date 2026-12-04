@@ -1,0 +1,14 @@
+# test: 931f7e5: どの AppleScript
+diff --git a/src/world.ts b/src/world.ts
+index 6622d8afd..04df28833 100644
+--- a/src/world.ts
++++ b/src/world.ts
+@@ -67,7 +67,7 @@ ${tellSpecter(bundleId)}
+   try
+     set eq to perform action "equalize_splits" on c
+   end try
+-  return (id of c) & TB & (tty of c) & TB & (eq as text)
++  return (id of c) & tab & (tty of c) & tab & (eq as text)
+ end tell`;
+ }
+ 
