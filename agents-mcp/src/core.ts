@@ -1,0 +1,444 @@
+// specter-agents の道具の中身。Specter・プロセス・時計は World として外から渡す（本物は world.ts、テストは偽物）。
+import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import type { HostKind, PermissionMode, SessionInfo, TranscriptSummary } from "./host.ts";
+import { withFromLine } from "./from-line.ts";
+import { NotInSpecter } from "./pane.ts";
+import { registryStore, type AgentRecord, type Registry } from "./registry.ts";
+
+export type Term = { id: string; tty: string; title: string };
+export type Direction = "down" | "right";
+
+export type World = {
+  stateDir: string;
+  maxDepth: number;
+  maxChildren: number;
+  inSpecter: boolean;
+  // MCP を起動したエージェント。pid を覚えておけるように、前に見つけた pid を渡す
+  findOwn(knownClaudePid: number | null): SessionInfo | null;
+  sessions(): Map<string, SessionInfo>; // 生きている Claude のセッション
+  terminals(): Term[]; // Specter のペイン一覧。起動していなければ NotInSpecter
+  findPane(own: SessionInfo, terms: Term[]): { term: Term; tty: string };
+  permissionMode(own: SessionInfo): PermissionMode;
+  // anchor のペインを割り、新しいペインで command を動かし、そのタブの分割をそろえる
+  split(p: { anchor: string; direction: Direction; cwd: string; command: string }): { id: string; tty: string; equalized: boolean };
+  equalize(terminalId: string): boolean;
+  closeTerminal(terminalId: string): void;
+  focus(terminalId: string): void;
+  childCommand(p: { sessionId: string; parentSessionId: string; name: string; mode: string; modelArg: string; sysFile: string; promptFile: string }): string;
+  transcript(sessionId: string, tail: number): TranscriptSummary;
+  nodeName(): string;
+  pidAlive(pid: number): boolean;
+  kill(pid: number): void;
+  now(): number;
+  sleep(ms: number): void;
+  uuid(): string;
+};
+
+// ---------- ツリーの純粋な関数 ----------
+
+export type Liveness = "busy" | "idle" | "shell" | "starting" | "exited" | "closed";
+
+export function hostOf(r: AgentRecord): HostKind {
+  return r.host ?? "claude";
+}
+
+export function liveness(r: AgentRecord, sessions: Map<string, SessionInfo>, terms: () => Term[], now: number): { state: Liveness; session?: SessionInfo } {
+  const s = sessions.get(r.sessionId);
+  if (s) {
+    const st = (s.status ?? "idle") as Liveness;
+    return { state: ["busy", "idle", "shell"].includes(st) ? st : "idle", session: s };
+  }
+  // セッションが無いときだけペインの有無を見る（ここで初めて Apple event を送る）
+  const termAlive = terms().some((t) => t.id === r.terminalId);
+  if (!termAlive) return { state: "closed" };
+  // ペインはあるがセッションが無い: 起動直後か、claude が終わってシェルに戻った
+  if (r.closedAt === undefined && now - Date.parse(r.createdAt) < 30000) return { state: "starting" };
+  return { state: "exited" };
+}
+
+export function isLive(st: Liveness) { return st !== "closed" && st !== "exited"; }
+
+export function lineage(reg: Registry, r: AgentRecord): AgentRecord[] {
+  const out: AgentRecord[] = [];
+  let cur: AgentRecord | undefined = r;
+  while (cur) { out.unshift(cur); cur = cur.parent ? reg.agents[cur.parent] : undefined; }
+  return out;
+}
+
+export function findByName(reg: Registry, name: string): AgentRecord | undefined {
+  const hits = Object.values(reg.agents).filter((a) => a.name === name);
+  return hits.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+}
+
+export function isDescendant(reg: Registry, ancestorId: string, r: AgentRecord): boolean {
+  let cur = r.parent ? reg.agents[r.parent] : undefined;
+  while (cur) { if (cur.sessionId === ancestorId) return true; cur = cur.parent ? reg.agents[cur.parent] : undefined; }
+  return false;
+}
+
+export function descendants(reg: Registry, r: AgentRecord): AgentRecord[] {
+  return r.children.map((id) => reg.agents[id]).filter((c): c is AgentRecord => !!c).flatMap((c) => [c, ...descendants(reg, c)]);
+}
+
+export function safeName(s: string): string {
+  return s.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "child";
+}
+
+// 子の名前。指定が無ければ「親の名前.番号」。使われていれば -2, -3 … を付ける。
+export function childName(requested: string | undefined, parent: AgentRecord, taken: Set<string>): string {
+  let name = requested ? safeName(requested) : `${safeName(parent.name)}.${parent.children.length + 1}`;
+  if (taken.has(name)) { let i = 2; while (taken.has(`${name}-${i}`)) i++; name = `${name}-${i}`; }
+  return name;
+}
+
+function ago(ms: number | undefined, now: number): string {
+  if (!ms) return "?";
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  if (s < 60) return `${s}秒前`;
+  if (s < 3600) return `${Math.round(s / 60)}分前`;
+  return `${(s / 3600).toFixed(1)}時間前`;
+}
+
+export function childSystemPrompt(p: {
+  name: string; parentName: string; parentHost: HostKind; lineagePath: string; depth: number; maxDepth: number; title: string; cwd: string;
+}): string {
+  const parentLine = p.parentHost === "grok"
+    ? `- 親: ${p.parentName}（Grok。SendMessage では届かない）`
+    : `- 親: ${p.parentName}（SendMessage の宛先）`;
+  const reportLine = p.parentHost === "grok"
+    ? `- 終わったとき、詰まったとき、判断が要るときは、最後の返答の1行目に結論を書く。親は Grok なので SendMessage は使わない。`
+    : `- 終わったとき、詰まったとき、判断が要るときは、SendMessage で親「${p.parentName}」に報告する。1行目に結論を書く。親は会話の記録も読めるが、報告がなければ終わったと分からない。`;
+  return `# Specter の子エージェントとしての立場
+あなたは Specter（Ghostty の改名版ターミナル）の分割ペインで動く Claude Code「${p.name}」です。人もこのペインを見ています。
+${parentLine}
+- 系譜: ${p.lineagePath}
+- 深さ: ${p.depth} / 上限 ${p.maxDepth}
+- 任された仕事: ${p.title}
+- 作業ディレクトリ: ${p.cwd}
+
+## 守ること
+- 最初に specter-agents の whoami で自分の位置を確かめてから始める。
+${reportLine}
+- 最初の文の1行目に「from agent:<ノード>/<親の ID の先頭8文字>/specter via <ノード>」があれば、Claude Town と ccn が親子をたどるための行。この行があっても、報告のしかたは上のとおりで変わらない。
+- 進み具合が変わったら set_status で状態を残す（working / blocked / waiting / done）。ツリーを見る全員に見える。
+- さらに分担するときは、Agent ツールではなく specter-agents の spawn_child を使う。分割ペインに子が起動し、人から見える。深さの上限を超えては作れない。分けるのは互いに独立した仕事だけにする。
+- 自分が作った子は、子から終わりの報告を受け取り、中身を確かめたら、その返答の中で close_child で閉じる。手直しに使うかもしれないという理由で開けたままにしない。手直しが要るときは、成果物のパスと直す点を task に書いて新しい子を作る。
+- 親から頼まれていない範囲には手を広げない。権限で断られた操作を、ほかのエージェントに代わりにやらせない。
+`;
+}
+
+// 子の最初の文。1行目に from 行を付ける。task が / で始まるときと、親の ID の先頭8文字が16進でないときは付かない。
+export function childPrompt(task: string, parent: AgentRecord, node: string): string {
+  const report = hostOf(parent) === "grok"
+    ? "終わったら最後の返答の1行目に結論を書く。SendMessage は使わない。"
+    : `終わったら SendMessage で ${parent.name} に報告して`;
+  return withFromLine(`${task}\n\n（親 ${parent.name} からの依頼。${report}）\n`, parent.sessionId, node);
+}
+
+// ---------- 道具 ----------
+
+export type Self = { rec: AgentRecord; session: SessionInfo; terms: () => Term[] };
+export type SpawnArgs = { title: string; task: string; name?: string; cwd?: string; permission_mode?: PermissionMode; model?: string };
+
+export function createCore(w: World) {
+  const store = registryStore(w.stateDir, w.sleep);
+  const RUN_DIR = join(w.stateDir, "run");
+  const MAX_DEPTH = w.maxDepth;
+  const MAX_CHILDREN = w.maxChildren;
+
+  // 自分（MCP を起動した claude）の pid。見つけたら覚え、次からはその pid のセッションファイルだけを読み直す。
+  let ownClaudePid: number | null = null;
+  const findOwn = (): SessionInfo | null => {
+    const s = w.findOwn(ownClaudePid);
+    ownClaudePid = s?.host === "claude" ? s.pid : null;
+    return s;
+  };
+
+  // ペインの特定と権限モードは、自分の pid ごとに1回だけ求める（ペインも起動時の引数も pid が生きている間は変わらない）。
+  let paneCache: { pid: number; host: HostKind; termId: string; tty: string; permissionMode: PermissionMode } | null = null;
+
+  const lazyTerms = (initial?: Term[]): () => Term[] => {
+    let t = initial;
+    return () => (t ??= w.terminals());
+  };
+
+  function resolveSelf(): Self {
+    if (!w.inSpecter) throw new NotInSpecter("このセッションは Specter の中で動いていない。分割ペインの操作は Specter の中でだけ使える");
+    const own = findOwn();
+    if (!own) throw new Error("この MCP を起動したエージェントのセッションが見つからない（claude の ~/.claude/sessions も、grok の開いているセッションファイルも無かった）");
+    let terms: () => Term[];
+    if (!paneCache || paneCache.pid !== own.pid || paneCache.host !== own.host) {
+      const terminals = w.terminals();
+      const { term, tty } = w.findPane(own, terminals);
+      paneCache = { pid: own.pid, host: own.host, termId: term.id, tty, permissionMode: w.permissionMode(own) };
+      terms = lazyTerms(terminals);
+    } else {
+      terms = lazyTerms();
+    }
+    const { termId, tty, permissionMode } = paneCache;
+
+    // 記録が今の状態と同じなら、ロックを取って書き直さない
+    const cur = store.load().agents[own.sessionId];
+    if (cur && cur.closedAt === undefined && cur.host === own.host && cur.terminalId === termId && cur.tty === tty
+      && (!own.name || cur.name === own.name)) {
+      return { rec: structuredClone(cur), session: own, terms };
+    }
+
+    const rec = store.update((reg) => {
+      let r = reg.agents[own.sessionId];
+      if (!r) {
+        // MCP から起動されていない＝人が開いたセッション。ツリーの根として登録する。
+        r = {
+          sessionId: own.sessionId, name: own.name ?? "root", parent: null, children: [],
+          depth: 0, terminalId: termId, tty, title: "（人が開いたセッション）", task: "",
+          cwd: own.cwd, permissionMode, host: own.host, createdAt: new Date(w.now()).toISOString(),
+        };
+        reg.agents[r.sessionId] = r;
+      }
+      // 名前は /rename で変わりうるので、今の名前に合わせる
+      if (own.name) r.name = own.name;
+      r.host = own.host;
+      r.terminalId = termId;
+      r.tty = tty;
+      delete r.closedAt;
+      return structuredClone(r);
+    });
+    return { rec, session: own, terms };
+  }
+
+  // 生きているセッション。Claude の子に加え、今の Grok 親がいれば idle として入れる。
+  function liveSessions(self: Self): Map<string, SessionInfo> {
+    const map = w.sessions();
+    if (self.session.host === "grok" && w.pidAlive(self.session.pid)) {
+      map.set(self.session.sessionId, { ...self.session, status: "idle" });
+    }
+    return map;
+  }
+
+  const lv = (r: AgentRecord, sessions: Map<string, SessionInfo>, terms: () => Term[]) => liveness(r, sessions, terms, w.now());
+
+  function whoami(): string {
+    const self = resolveSelf();
+    const reg = store.load();
+    const me = reg.agents[self.rec.sessionId];
+    const sessions = liveSessions(self);
+    const parent = me.parent ? reg.agents[me.parent] : undefined;
+    const kids = me.children.map((id) => reg.agents[id]).filter(Boolean) as AgentRecord[];
+    const kidLines = kids.map((k) => {
+      const l = lv(k, sessions, self.terms);
+      return `  - ${k.name} [${l.state}]「${k.title}」${k.selfStatus ? ` 〔${k.selfStatus.state}: ${k.selfStatus.note}〕` : ""}`;
+    });
+    const live = kids.filter((k) => isLive(lv(k, sessions, self.terms).state)).length;
+    const canSpawn = me.depth + 1 > MAX_DEPTH ? 0 : Math.max(0, MAX_CHILDREN - live);
+    const siblings = parent ? parent.children.filter((id) => id !== me.sessionId).map((id) => reg.agents[id]?.name).filter(Boolean) : [];
+    return [
+      self.session.host === "grok"
+        ? `名前: ${me.name}（ホスト: grok。子の報告は inspect_agent で読む）`
+        : `名前: ${me.name}（SendMessage の宛先）`,
+      `役割: ${me.parent ? "子エージェント" : "根（人が開いたセッション）"}`,
+      `系譜: ${lineage(reg, me).map((x) => x.name).join(" › ")}`,
+      `深さ: ${me.depth} / 上限 ${MAX_DEPTH}`,
+      `親: ${parent ? `${parent.name}（報告先）` : "なし（人が親）"}`,
+      siblings.length ? `兄弟: ${siblings.join(", ")}` : "兄弟: なし",
+      `任された仕事: ${me.title || "-"}`,
+      me.task ? `依頼文:\n${me.task}` : "",
+      `自分の状態: ${self.session.status ?? "?"}${me.selfStatus ? ` 〔${me.selfStatus.state}: ${me.selfStatus.note}〕` : ""}`,
+      `権限モード（子に引き継ぐ既定値）: ${me.permissionMode}`,
+      `子（${kids.length}人、動いているのは${live}人）:`,
+      ...(kidLines.length ? kidLines : ["  なし"]),
+      `あと作れる子: ${canSpawn}人${me.depth + 1 > MAX_DEPTH ? "（深さの上限なので作れない）" : ""}`,
+      `次に子を作ると: ${live === 0 ? "自分のペインの下に分割" : `直前の子 ${kids.filter((k) => isLive(lv(k, sessions, self.terms).state)).at(-1)?.name} の右に分割`}`,
+    ].filter(Boolean).join("\n");
+  }
+
+  function spawnChild(self: Self, a: SpawnArgs) {
+    // 分割の AppleScript は起動していない Specter を立ち上げてしまうので、先にペインの一覧で起動を確かめる
+    self.terms();
+    const sessions = liveSessions(self);
+    const reg0 = store.load();
+    const me = reg0.agents[self.rec.sessionId];
+
+    if (me.depth + 1 > MAX_DEPTH) {
+      throw new Error(`深さの上限（${MAX_DEPTH}）に達している。自分は深さ ${me.depth}。子は作れないので、自分でやるか親に返して`);
+    }
+    const liveKids = me.children
+      .map((id) => reg0.agents[id])
+      .filter((c): c is AgentRecord => !!c && isLive(lv(c, sessions, self.terms).state));
+    if (liveKids.length >= MAX_CHILDREN) {
+      throw new Error(`同時に動かせる子の上限（${MAX_CHILDREN}）に達している。終わった子を close_child で閉じてから作って`);
+    }
+
+    // 配置の規則: 最初の子は自分の下、2人目以降は直前の子の右
+    const anchor = liveKids.length === 0 ? me : liveKids[liveKids.length - 1];
+    const direction: Direction = liveKids.length === 0 ? "down" : "right";
+
+    const taken = new Set<string>([...Object.values(reg0.agents).map((x) => x.name), ...[...sessions.values()].map((s) => s.name ?? "")]);
+    const name = childName(a.name, me, taken);
+
+    const sessionId = w.uuid();
+    const cwd = a.cwd ?? self.session.cwd;
+    if (!existsSync(cwd)) throw new Error(`作業ディレクトリが無い: ${cwd}`);
+    const mode: PermissionMode = a.permission_mode ?? (me.permissionMode as PermissionMode) ?? "default";
+
+    const lin = lineage(reg0, me).map((x) => x.name);
+    const runDir = join(RUN_DIR, sessionId);
+    mkdirSync(runDir, { recursive: true });
+    const sysFile = join(runDir, "system.md");
+    const promptFile = join(runDir, "prompt.md");
+    writeFileSync(sysFile, childSystemPrompt({
+      name, parentName: me.name, parentHost: hostOf(me), lineagePath: [...lin, name].join(" › "), depth: me.depth + 1, maxDepth: MAX_DEPTH, title: a.title, cwd,
+    }));
+    writeFileSync(promptFile, childPrompt(a.task, me, w.nodeName()));
+
+    const modelArg = a.model ? ` --model ${safeName(a.model)}` : "";
+    const inner = w.childCommand({ sessionId, parentSessionId: me.sessionId, name, mode, modelArg, sysFile, promptFile });
+    const command = `/bin/zsh -lc '${inner}'`;
+
+    // 直前の子のペインを半分に割るので、そのままだと子の幅が 4:2:1:1 になる。
+    // 分割の直後に equalize_splits でタブ全体の比率を葉の数に合わせ、子の列を等幅にする。
+    const { id: terminalId, tty, equalized } = w.split({ anchor: anchor.terminalId, direction, cwd, command });
+
+    const rec: AgentRecord = {
+      sessionId, name, parent: me.sessionId, children: [], depth: me.depth + 1, terminalId, tty,
+      title: a.title, task: a.task, cwd, permissionMode: mode, host: "claude", createdAt: new Date(w.now()).toISOString(),
+    };
+    store.update((reg) => {
+      reg.agents[sessionId] = rec;
+      reg.agents[me.sessionId].children.push(sessionId);
+    });
+
+    // 起動を待つ（セッションファイルが出るまで）。20秒まで待つ。間隔を細かくして、セッションが出た直後に返す
+    let started = false;
+    for (let i = 0; i < 400; i++) {
+      if (w.sessions().has(sessionId)) { started = true; break; }
+      w.sleep(50);
+    }
+    return { rec, anchor, direction, started, equalized };
+  }
+
+  // 閉じたペインの分の幅は隣が引き取るだけなので、子が残っていると幅が偏る
+  // （4列の2列目を閉じると 1/4・3/8・3/8）。閉じたペインが消えるのを待ってから、残ったペインで equalize_splits を呼ぶ。
+  function equalizeAfterClose(closedTerminalIds: string[], targets: string[]): boolean {
+    let terms: Term[] = [];
+    for (let i = 0; i < 20; i++) {
+      terms = w.terminals();
+      if (!terms.some((t) => closedTerminalIds.includes(t.id))) break;
+      w.sleep(100);
+    }
+    // 閉じたペインが消えないうちにそろえても意味がないので、そろえたとは言わない
+    if (terms.some((t) => closedTerminalIds.includes(t.id))) return false;
+    const target = targets.find((id) => terms.some((t) => t.id === id));
+    if (!target) return false;
+    try { return w.equalize(target); } catch { return false; }
+  }
+
+  function closeAgent(target: AgentRecord, recursive: boolean, reg: Registry, sessions: Map<string, SessionInfo>, terms: () => Term[]): string[] {
+    const done: string[] = [];
+    if (recursive) {
+      for (const cid of target.children) {
+        const c = reg.agents[cid];
+        if (c && !c.closedAt) done.push(...closeAgent(c, true, reg, sessions, terms));
+      }
+    }
+    const s = sessions.get(target.sessionId);
+    if (s && w.pidAlive(s.pid)) {
+      try { w.kill(s.pid); } catch {}
+      // 3秒まで待つ。間隔を細かくして、終わった直後に次へ進む
+      for (let i = 0; i < 150 && w.pidAlive(s.pid); i++) w.sleep(20);
+    }
+    if (terms().some((t) => t.id === target.terminalId)) {
+      try { w.closeTerminal(target.terminalId); } catch {}
+    }
+    target.closedAt = new Date(w.now()).toISOString();
+    done.push(target.name);
+    return done;
+  }
+
+  function closeChild(a: { name: string; recursive?: boolean }): string {
+    const self = resolveSelf();
+    const sessions = liveSessions(self);
+    const closed = store.update((reg) => {
+      const r = findByName(reg, a.name);
+      if (!r) throw new Error(`「${a.name}」はツリーに無い`);
+      if (!isDescendant(reg, self.rec.sessionId, r)) throw new Error(`「${a.name}」は自分の子孫ではないので閉じられない`);
+      const liveKids = r.children.map((c) => reg.agents[c]).filter((c) => c && isLive(lv(c, sessions, self.terms).state));
+      if (liveKids.length && !a.recursive) {
+        throw new Error(`「${a.name}」にはまだ動いている子がいる（${liveKids.map((c) => c!.name).join(", ")}）。まとめて閉じるなら recursive: true`);
+      }
+      const ids = [r, ...(a.recursive ? descendants(reg, r) : [])].map((x) => x.terminalId);
+      const parentTerm = r.parent ? reg.agents[r.parent]?.terminalId : undefined;
+      return { names: closeAgent(r, !!a.recursive, reg, sessions, self.terms), ids, parentTerm };
+    });
+    // 閉じた子の親のペイン（無ければ自分のペイン）があるタブの幅をそろえる
+    const equalized = equalizeAfterClose(closed.ids, [closed.parentTerm, self.rec.terminalId].filter((x): x is string => !!x));
+    return `閉じた: ${closed.names.join(", ")}${equalized ? "（残ったペインの幅をそろえた）" : ""}`;
+  }
+
+  function renderTree(reg: Registry, rootId: string, meId: string, sessions: Map<string, SessionInfo>, terms: () => Term[], showClosed: boolean): string {
+    const lines: string[] = [];
+    const walk = (id: string, prefix: string, last: boolean, isRoot: boolean) => {
+      const r = reg.agents[id];
+      if (!r) return;
+      const l = lv(r, sessions, terms);
+      if (!showClosed && !isRoot && (l.state === "closed")) return;
+      const st = r.selfStatus ? ` 〔${r.selfStatus.state}: ${r.selfStatus.note}・${ago(Date.parse(r.selfStatus.at), w.now())}〕` : "";
+      const you = id === meId ? "  ← あなた" : "";
+      const head = isRoot ? "" : prefix + (last ? "└─ " : "├─ ");
+      lines.push(`${head}${r.name} [${l.state}] 深さ${r.depth}「${r.title || "-"}」${st}${you}`);
+      const kids = r.children.filter((c) => reg.agents[c] && (showClosed || lv(reg.agents[c], sessions, terms).state !== "closed"));
+      kids.forEach((c, i) => walk(c, isRoot ? "" : prefix + (last ? "   " : "│  "), i === kids.length - 1, false));
+    };
+    walk(rootId, "", true, true);
+    return lines.join("\n");
+  }
+
+  function listTree(a: { include_closed?: boolean }): string {
+    const self = resolveSelf();
+    const reg = store.load();
+    const sessions = liveSessions(self);
+    const root = lineage(reg, reg.agents[self.rec.sessionId])[0];
+    return renderTree(reg, root.sessionId, self.rec.sessionId, sessions, self.terms, !!a.include_closed);
+  }
+
+  function inspectAgent(a: { name: string; tail?: number }): string {
+    const self = resolveSelf();
+    const reg = store.load();
+    const r = findByName(reg, a.name);
+    if (!r) throw new Error(`「${a.name}」はツリーに無い。list_tree で名前を確かめて`);
+    const sessions = liveSessions(self);
+    const l = lv(r, sessions, self.terms);
+    const t = w.transcript(r.sessionId, a.tail ?? 15);
+    const rel = r.sessionId === self.rec.sessionId ? "自分" : isDescendant(reg, self.rec.sessionId, r) ? "子孫" : "子孫ではない";
+    return [
+      `${r.name} [${l.state}]（${rel}）深さ${r.depth}「${r.title}」`,
+      `親: ${r.parent ? reg.agents[r.parent]?.name : "なし"} / 子: ${r.children.map((c) => reg.agents[c]?.name).filter(Boolean).join(", ") || "なし"}`,
+      r.selfStatus ? `本人の申告: ${r.selfStatus.state}: ${r.selfStatus.note}（${ago(Date.parse(r.selfStatus.at), w.now())}）` : "本人の申告: なし",
+      `最後の動き: ${t.lastAt ? ago(Date.parse(t.lastAt), w.now()) : "記録なし"} / 終えたターン数: ${t.turns}`,
+      t.path ? `会話記録: ${t.path}` : "会話記録: まだ無い",
+      "",
+      ...(t.lines.length ? t.lines : ["（記録なし）"]),
+    ].join("\n");
+  }
+
+  function setStatus(a: { state: string; note: string }): string {
+    const self = resolveSelf();
+    store.update((reg) => {
+      reg.agents[self.rec.sessionId].selfStatus = { state: a.state, note: a.note, at: new Date(w.now()).toISOString() };
+    });
+    return `状態を残した: ${a.state}: ${a.note}`;
+  }
+
+  function focusAgent(a: { name: string }): string {
+    const self = resolveSelf();
+    const r = findByName(store.load(), a.name);
+    if (!r) throw new Error(`「${a.name}」はツリーに無い`);
+    if (!self.terms().some((t) => t.id === r.terminalId)) throw new Error(`「${a.name}」のペインはもう無い`);
+    w.focus(r.terminalId);
+    return `${a.name} のペインにフォーカスした`;
+  }
+
+  return { store, resolveSelf, whoami, spawnChild, closeChild, listTree, inspectAgent, setStatus, focusAgent, findOwn };
+}
+
+export type Core = ReturnType<typeof createCore>;

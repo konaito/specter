@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseTerminals } from "./terminals.ts";
+import { parseTerminals } from "./world.ts";
 
 const RS = "\u001e", US = "\u001f";
 
