@@ -1,0 +1,18 @@
+diff --git a/macos/Sources/Features/Splits/SplitTree.swift b/macos/Sources/Features/Splits/SplitTree.swift
+index 467f4e19f..95585bf6b 100644
+--- a/macos/Sources/Features/Splits/SplitTree.swift
++++ b/macos/Sources/Features/Splits/SplitTree.swift
+@@ -235,13 +235,6 @@ extension SplitTree {
+ 
+         let siblingPath = path.parent
+         newRoot = newRoot.equalizingRun(at: siblingPath, along: parent.direction)
+-        if !siblingPath.isEmpty,
+-           case .split(let sibling) = newRoot.node(at: siblingPath),
+-           sibling.direction != parent.direction,
+-           case .split(let above) = newRoot.node(at: siblingPath.parent),
+-           above.direction == sibling.direction {
+-            newRoot = newRoot.equalizingRun(at: siblingPath.parent, along: sibling.direction)
+-        }
+ 
+         return .init(root: newRoot, zoomed: removed.zoomed)
+     }

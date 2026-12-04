@@ -1,0 +1,12 @@
+diff --git a/macos/Sources/Features/Splits/SplitTree.swift b/macos/Sources/Features/Splits/SplitTree.swift
+index 467f4e19f..d751096c6 100644
+--- a/macos/Sources/Features/Splits/SplitTree.swift
++++ b/macos/Sources/Features/Splits/SplitTree.swift
+@@ -227,6 +227,7 @@ extension SplitTree {
+     /// `A` gives `v(P, v(B, C))`), and that run is evened out too, so `P`, `B` and `C`
+     /// get a third each. Everything else keeps its ratio. Zoom follows `removing(_:)`.
+     func removingEqualized(_ target: Node) -> Self {
++        return removing(target)
+         let removed = removing(target)
+         guard let path = root?.path(to: target), !path.isEmpty,
+               case .split(let parent) = root?.node(at: path.parent),

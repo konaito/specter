@@ -4,7 +4,7 @@
 #   scripts/splittree/reverts.sh [PATCH_DIR] [LOG_DIR]
 #
 # PATCH_DIR holds <commit>.patch files that put a fixed bug back into SplitTree.swift
-# (default: ~/Documents/specter/artifacts/own/reverts). For each patch this script
+# (default: scripts/splittree/reverts, committed next to this script). For each patch this script
 # applies it, runs the property tests, records which bug tests failed, and reverts the
 # patch. Logs and a matrix (patch x bug test) go to LOG_DIR
 # (default: ~/Documents/specter/artifacts/own/swift/reverts).
@@ -15,7 +15,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-PATCH_DIR="${1:-$HOME/Documents/specter/artifacts/own/reverts}"
+PATCH_DIR="${1:-$ROOT/scripts/splittree/reverts}"
 LOG_DIR="${2:-$HOME/Documents/specter/artifacts/own/swift/reverts}"
 BUILD="${TMPDIR:-/tmp}/splittree-reverts.$$"
 mkdir -p "$LOG_DIR"

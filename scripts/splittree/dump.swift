@@ -126,6 +126,8 @@ func dump(_ root: N) {
         out += "seg \(d) \(show(root.equalizingSegments(along: d)))\n"
         for v in leaves {
             out += "around \(v.id) \(d) \(show(tree.equalizingSegments(around: v, along: d)))\n"
+            let zt = T(root: root, zoomed: .leaf(view: leaves[0]))
+            out += "aroundz \(v.id) \(d) \(show(zt.equalizingSegments(around: v, along: d)))\n"
         }
     }
 }
