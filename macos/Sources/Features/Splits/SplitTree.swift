@@ -46,6 +46,9 @@ struct SplitTree<ViewType: NSView & Codable & Identifiable> {
 
         var isEmpty: Bool { path.isEmpty }
 
+        /// The path of the parent node. The root is its own parent.
+        var parent: Path { .init(path: Array(path.dropLast())) }
+
         enum Component: Codable {
             case left
             case right
@@ -153,91 +156,37 @@ extension SplitTree {
             zoomed: nil)
     }
 
-    /// Insert a new view at an edge of the whole tree. The current root becomes one
-    /// side of a new root split and the new view the other side, so the new view
-    /// spans the full height (`left`/`right`) or full width (`up`/`down`).
-    ///
-    /// The top-level splits along the new split's axis are then rebalanced so that
-    /// every segment along that axis (every column for `left`/`right`, every row for
-    /// `up`/`down`) gets the same share. Splits in the other direction, and anything
-    /// below them, keep their ratios. This will always reset the zoomed state.
+    /// Insert a new view at an edge of the whole tree (new_split_root). The current root
+    /// becomes one side of a new root split, so the new view spans the full height
+    /// (`left`/`right`) or full width (`up`/`down`). The splits along that axis that can
+    /// be reached from the root are then evened out (see `Node.equalizingSegments(along:)`).
+    /// This will always reset the zoomed state.
     func insertingAtRoot(view: ViewType, direction: NewDirection) throws -> Self {
         guard let root else { throw SplitError.viewNotFound }
-
-        let splitDirection: Direction
-        let newViewOnLeft: Bool
-        switch direction {
-        case .left:
-            splitDirection = .horizontal
-            newViewOnLeft = true
-        case .right:
-            splitDirection = .horizontal
-            newViewOnLeft = false
-        case .up:
-            splitDirection = .vertical
-            newViewOnLeft = true
-        case .down:
-            splitDirection = .vertical
-            newViewOnLeft = false
-        }
-
         let newNode: Node = .leaf(view: view)
+        let newViewFirst = direction == .left || direction == .up
         let newRoot: Node = .split(.init(
-            direction: splitDirection,
+            direction: direction.splitDirection,
             ratio: 0.5,
-            left: newViewOnLeft ? newNode : root,
-            right: newViewOnLeft ? root : newNode
-        ))
-
-        return .init(
-            root: newRoot.equalizingSegments(along: splitDirection),
-            zoomed: nil)
+            left: newViewFirst ? newNode : root,
+            right: newViewFirst ? root : newNode))
+        return .init(root: newRoot.equalizingSegments(along: direction.splitDirection), zoomed: nil)
     }
 
-    /// Insert a new view like `inserting(view:at:direction:)`, then rebalance the panes
-    /// that line up with the new split so that they all get the same share. Used by
-    /// `new_split` so that splitting twice to the right gives 1:1:1 instead of 2:1:1.
-    ///
-    /// See `equalizingSegments(around:along:)` for which splits are rebalanced.
+    /// Insert a new view like `inserting(view:at:direction:)`, then even out the run of
+    /// splits that contains it (new_split), so that splitting twice to the right gives
+    /// 1:1:1 instead of 2:1:1.
     func insertingEqualized(view: ViewType, at: ViewType, direction: NewDirection) throws -> Self {
         try inserting(view: view, at: at, direction: direction)
             .equalizingSegments(around: view, along: direction.splitDirection)
     }
 
-    /// Rebalance the run of `direction` splits that contains `view`.
-    ///
-    /// Starting from the split directly above `view`, this walks toward the root for as
-    /// long as the splits have the given direction, and stops below the first split in
-    /// the other direction (or at the root). `Node.equalizingSegments(along:)` is then
-    /// applied to the topmost split of that run. Splits in the other direction, and
-    /// everything inside them, keep their ratios, and so does everything outside the run.
-    ///
-    /// If the split directly above `view` is not in `direction` (or `view` is not in the
-    /// tree), the tree is returned unchanged.
+    /// Even out the run of `direction` splits directly above `view` (see
+    /// `Node.equalizingRun(at:along:)`). If the split directly above `view` is not in
+    /// `direction`, or `view` is not in the tree, the tree is unchanged.
     func equalizingSegments(around view: ViewType, along direction: Direction) -> Self {
         guard let root, let path = root.path(to: .leaf(view: view)) else { return self }
-
-        // The node at depth `d` is the one reached by following the first `d` components
-        // of `path`, so the split directly above `view` is at depth `path.count - 1`.
-        func prefix(_ depth: Int) -> Path { .init(path: Array(path.path.prefix(depth))) }
-
-        var top: Int?
-        var depth = path.path.count - 1
-        while depth >= 0,
-              case .split(let split) = root.node(at: prefix(depth)),
-              split.direction == direction {
-            top = depth
-            depth -= 1
-        }
-
-        guard let top,
-              let topNode = root.node(at: prefix(top)),
-              let newRoot = try? root.replacingNode(
-                at: prefix(top),
-                with: topNode.equalizingSegments(along: direction))
-        else { return self }
-
-        return .init(root: newRoot, zoomed: zoomed)
+        return .init(root: root.equalizingRun(at: path, along: direction), zoomed: zoomed)
     }
 
     /// Find a node containing a view with the specified ID.
@@ -267,74 +216,31 @@ extension SplitTree {
         return .init(root: newRoot, zoomed: newZoomed)
     }
 
-    /// Remove a node like `removing(_:)`, then rebalance the panes that lined up with
-    /// the removed node so that they all get the same share. Used when a pane is closed
+    /// Remove a node like `removing(_:)`, then even out the panes that lined up with it,
     /// so that closing the middle of three columns gives 1:1 instead of 1:2.
     ///
-    /// Let `D` be the direction of the split directly above `target`. After the removal
-    /// the sibling takes the place of that split. Starting from that position, this walks
-    /// toward the root for as long as the splits have direction `D`, and applies
-    /// `Node.equalizingSegments(along:)` to the topmost node of that run. If the sibling
-    /// is itself a `D` split it is part of the run.
-    ///
-    /// If the sibling is a split in the other direction `D'` and the split directly above
-    /// its new position is also `D'`, the sibling's panes have joined that `D'` run (for
-    /// example `v(P, h(A, v(B, C)))` minus `A` gives `v(P, v(B, C))`). That `D'` run is
-    /// rebalanced the same way, so `P`, `B` and `C` get a third each. If the split above
-    /// is not `D'`, the ratios inside the sibling are kept.
-    ///
-    /// Any other split, and everything outside the rebalanced runs, keeps its ratio.
-    /// The zoomed state follows the same rule as `removing(_:)`.
+    /// Let `D` be the direction of the split directly above `target`. The sibling takes
+    /// that split's place, and the run of `D` splits that contains the place is evened
+    /// out (see `Node.equalizingRun(at:along:)`); a sibling that is a `D` split is part of
+    /// the run. If the sibling is a split in the other direction `D'` and the split above
+    /// it is also `D'`, the sibling has joined that `D'` run (`v(P, h(A, v(B, C)))` minus
+    /// `A` gives `v(P, v(B, C))`), and that run is evened out too, so `P`, `B` and `C`
+    /// get a third each. Everything else keeps its ratio. Zoom follows `removing(_:)`.
     func removingEqualized(_ target: Node) -> Self {
-        guard let root,
-              root != target,
-              let path = root.path(to: target),
-              !path.isEmpty
-        else { return removing(target) }
-
-        func prefix(_ depth: Int) -> Path { .init(path: Array(path.path.prefix(depth))) }
-
-        // The split directly above `target` is at depth `path.count - 1`. Its sibling
-        // moves into that position, and the paths above it do not change.
-        let siblingDepth = path.path.count - 1
-        guard case .split(let parentSplit) = root.node(at: prefix(siblingDepth)) else {
-            return removing(target)
-        }
-        let direction = parentSplit.direction
-
         let removed = removing(target)
-        guard var newRoot = removed.root else { return removed }
+        guard let path = root?.path(to: target), !path.isEmpty,
+              case .split(let parent) = root?.node(at: path.parent),
+              var newRoot = removed.root
+        else { return removed }
 
-        // Rebalance the run of `direction` splits that contains the node at `depth`,
-        // walking toward the root from `depth - 1` for as long as the splits have
-        // that direction.
-        func equalizeRun(from depth: Int, along direction: Direction) {
-            var top = depth
-            var current = depth - 1
-            while current >= 0,
-                  case .split(let split) = newRoot.node(at: prefix(current)),
-                  split.direction == direction {
-                top = current
-                current -= 1
-            }
-
-            guard let topNode = newRoot.node(at: prefix(top)),
-                  let replaced = try? newRoot.replacingNode(
-                    at: prefix(top),
-                    with: topNode.equalizingSegments(along: direction))
-            else { return }
-            newRoot = replaced
-        }
-
-        equalizeRun(from: siblingDepth, along: direction)
-
-        // The sibling's splits joined a run in the other direction above it.
-        if siblingDepth > 0,
-           case .split(let sibling) = newRoot.node(at: prefix(siblingDepth)),
-           sibling.direction != direction,
-           case .split(let above) = newRoot.node(at: prefix(siblingDepth - 1)),
+        let siblingPath = path.parent
+        newRoot = newRoot.equalizingRun(at: siblingPath, along: parent.direction)
+        if !siblingPath.isEmpty,
+           case .split(let sibling) = newRoot.node(at: siblingPath),
+           sibling.direction != parent.direction,
+           case .split(let above) = newRoot.node(at: siblingPath.parent),
            above.direction == sibling.direction {
-            equalizeRun(from: siblingDepth - 1, along: sibling.direction)
+            newRoot = newRoot.equalizingRun(at: siblingPath.parent, along: sibling.direction)
         }
 
         return .init(root: newRoot, zoomed: removed.zoomed)
@@ -898,31 +804,35 @@ extension SplitTree.Node {
         }
     }
 
-    /// Rebalance the splits in the given direction that can be reached from this node
-    /// without passing through a split in the other direction, so that every segment
-    /// along that axis gets the same share. A segment is a leaf or a split in the other
-    /// direction, and it is kept exactly as is, including the ratios inside it.
-    ///
-    /// For example, with `.horizontal` on a tree of three columns where the middle
-    /// column is split top and bottom, each column gets 1/3 of the width and the
-    /// top/bottom ratio of the middle column is unchanged.
+    /// Even out the splits in `direction` that can be reached from this node without
+    /// passing through a split in the other direction, so that every segment along that
+    /// axis gets the same share. A segment is a leaf or a split in the other direction,
+    /// and it is kept as is: in three columns where the middle one is split top and
+    /// bottom, each column gets 1/3 of the width and the top/bottom ratio is unchanged.
     func equalizingSegments(along direction: SplitTree.Direction) -> Node {
-        switch self {
-        case .leaf:
-            return self
+        guard case .split(let split) = self, split.direction == direction else { return self }
+        let leftWeight = split.left.weightForDirection(direction)
+        let rightWeight = split.right.weightForDirection(direction)
+        return .split(.init(
+            direction: direction,
+            ratio: Double(leftWeight) / Double(leftWeight + rightWeight),
+            left: split.left.equalizingSegments(along: direction),
+            right: split.right.equalizingSegments(along: direction)))
+    }
 
-        case .split(let split):
-            guard split.direction == direction else { return self }
-
-            let leftWeight = split.left.weightForDirection(direction)
-            let rightWeight = split.right.weightForDirection(direction)
-            return .split(.init(
-                direction: direction,
-                ratio: Double(leftWeight) / Double(leftWeight + rightWeight),
-                left: split.left.equalizingSegments(along: direction),
-                right: split.right.equalizingSegments(along: direction)
-            ))
+    /// Even out the run of `direction` splits that contains the node at `path`: walk
+    /// toward the root for as long as the split above is a `direction` split, then apply
+    /// `equalizingSegments(along:)` to the top of that run. Splits in the other direction
+    /// stop the walk, and everything outside the run keeps its ratio.
+    func equalizingRun(at path: Path, along direction: SplitTree.Direction) -> Node {
+        var top = path
+        while !top.isEmpty, case .split(let split) = node(at: top.parent), split.direction == direction {
+            top = top.parent
         }
+        guard let topNode = node(at: top),
+              let result = try? replacingNode(at: top, with: topNode.equalizingSegments(along: direction))
+        else { return self }
+        return result
     }
 
     /// Calculate weight for equalization based on split direction.
