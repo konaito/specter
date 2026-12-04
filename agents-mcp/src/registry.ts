@@ -1,5 +1,5 @@
 // ~/.specter/agents.json（親子ツリーの記録）を読み書きする。書くときは mkdir のロックで排他する。
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmdirSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { HostKind } from "./host.ts";
 
@@ -21,12 +21,16 @@ export type AgentRecord = {
   selfStatus?: { state: string; note: string; at: string };
 };
 export type Registry = { version: 1; agents: Record<string, AgentRecord> };
+export type SelfStatus = NonNullable<AgentRecord["selfStatus"]>;
 
 export const LOCK_WAIT_MS = 10000;
 
 export function registryStore(stateDir: string, sleep: (ms: number) => void, lockWaitMs = LOCK_WAIT_MS) {
   const file = join(stateDir, "agents.json");
   const lockDir = join(stateDir, "agents.lock");
+  // set_status の状態はエージェントごとの小さなファイルに書く（agents.json は数 MB あり、書き直すと数十 ms かかる）。
+  // 書くのはそのエージェントの MCP だけなのでロックは要らない。古い MCP が agents.json に書いた selfStatus とは、時刻の新しいほうを使う。
+  const statusDir = join(stateDir, "status");
 
   // 読むだけの呼び出しのために、最後に読んだ（書いた）レジストリをファイルの同一性で覚えておく。
   // 書き込みは一時ファイルからの rename なので、書くたびに inode が変わる。inode・mtime・大きさが同じなら中身も同じとみなす。
@@ -42,8 +46,37 @@ export function registryStore(stateDir: string, sleep: (ms: number) => void, loc
     catch { throw new Error(`${file} が読めない。壊れていないか確かめて`); }
   };
 
+  // 閉じたと分かったペインの id（1行に1つ、足すだけ）
+  const goneFile = join(stateDir, "gone-terminals");
+  let gone: Set<string> | null = null;
+  const goneSet = () => (gone ??= new Set(existsSync(goneFile) ? readFileSync(goneFile, "utf8").split("\n").filter(Boolean) : []));
+
   return {
-    file, lockDir,
+    file, lockDir, statusDir,
+    isGone(terminalId: string): boolean {
+      if (goneSet().has(terminalId)) return true;
+      gone = null; // ほかの MCP が足した分を読み直す
+      return goneSet().has(terminalId);
+    },
+    addGone(terminalId: string): void {
+      if (goneSet().has(terminalId)) return;
+      goneSet().add(terminalId);
+      mkdirSync(stateDir, { recursive: true });
+      appendFileSync(goneFile, `${terminalId}\n`);
+    },
+    writeStatus(sessionId: string, st: SelfStatus): void {
+      mkdirSync(statusDir, { recursive: true });
+      const p = join(statusDir, `${sessionId}.json`);
+      writeFileSync(`${p}.${process.pid}.tmp`, JSON.stringify(st));
+      renameSync(`${p}.${process.pid}.tmp`, p);
+    },
+    statusOf(r: AgentRecord): SelfStatus | undefined {
+      let f: SelfStatus | undefined;
+      try { f = JSON.parse(readFileSync(join(statusDir, `${r.sessionId}.json`), "utf8")); } catch {}
+      if (!f) return r.selfStatus;
+      if (!r.selfStatus) return f;
+      return Date.parse(r.selfStatus.at) > Date.parse(f.at) ? r.selfStatus : f;
+    },
     load(): Registry {
       const k = key();
       if (k && cache?.key === k) return cache.reg;

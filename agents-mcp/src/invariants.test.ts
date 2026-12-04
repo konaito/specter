@@ -95,7 +95,7 @@ function liveKids(s: Sim, id: string): number {
   const { agents } = s.reg();
   const sessions = s.f.world.sessions();
   const terms = s.f.world.terminals();
-  return agents[id].children.filter((c) => isLive(liveness(agents[c], sessions, () => terms, s.f.now()).state)).length;
+  return agents[id].children.filter((c) => isLive(liveness(agents[c], sessions, (r) => terms.some((t) => t.id === r.terminalId), s.f.now()).state)).length;
 }
 
 function checkChildLimit(s: Sim) {
@@ -267,3 +267,22 @@ test.failing("I11 の反例（41f94eea0 の読み方）: 名前に改行かタ�
     expect(old(ts.map((t) => `${t.id}\t${t.tty}\t${t.title}\n`).join(""))).toEqual(ts);
   }), { numRuns: 1000 });
 });
+
+// ---------- 速くするための記憶が答えを変えないこと ----------
+
+test("I12: 閉じたペインを覚えた MCP と、何も覚えていない MCP の list_tree は同じ（乱数 200 列）", () => {
+  const { rmSync } = require("node:fs");
+  fc.assert(fc.property(fc.array(fc.oneof(opBase(8), fc.record({ k: fc.constant("resume" as const), a: fc.nat(8) }) as fc.Arbitrary<Op>), { maxLength: 25 }), (ops) => {
+    const s = sim({ maxChildren: 3 });
+    const rootSid = s.agents()[0].sessionId;
+    const longLived = createCore(s.f.worldAs(s.f.sessions.get(rootSid)!));
+    for (const op of ops) {
+      s.apply(op);
+      if (!s.f.alive.has(s.f.sessions.get(rootSid)!.pid)) return; // 根が終わったら見る人がいない
+      const a = longLived.listTree({ include_closed: true });
+      rmSync(join(s.f.stateDir, "gone-terminals"), { force: true });
+      const b = createCore(s.f.worldAs(s.f.sessions.get(rootSid)!)).listTree({ include_closed: true });
+      expect(a).toBe(b);
+    }
+  }), { numRuns: 200 });
+}, 300000);

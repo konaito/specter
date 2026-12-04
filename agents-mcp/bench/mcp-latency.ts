@@ -98,6 +98,10 @@ for (let round = 0; round <= rounds; round++) {
 // set_status が書いた後のレジストリを比べる（selfStatus.at の時刻は除く）
 const regs = sides.map((s) => {
   const j = JSON.parse(readFileSync(join(s.stateDir, "agents.json"), "utf8"));
+  // set_status をエージェントごとのファイル（status/<id>.json）に書く版は、比べる前に記録へ戻す
+  for (const [id, a] of Object.entries<any>(j.agents)) {
+    try { a.selfStatus = JSON.parse(readFileSync(join(s.stateDir, "status", `${id}.json`), "utf8")); } catch {}
+  }
   for (const a of Object.values<any>(j.agents)) if (a.selfStatus) a.selfStatus.at = "T";
   return JSON.stringify(j);
 });

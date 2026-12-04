@@ -43,15 +43,14 @@ export function hostOf(r: AgentRecord): HostKind {
   return r.host ?? "claude";
 }
 
-export function liveness(r: AgentRecord, sessions: Map<string, SessionInfo>, terms: () => Term[], now: number): { state: Liveness; session?: SessionInfo } {
+export function liveness(r: AgentRecord, sessions: Map<string, SessionInfo>, paneAlive: (r: AgentRecord) => boolean, now: number): { state: Liveness; session?: SessionInfo } {
   const s = sessions.get(r.sessionId);
   if (s) {
     const st = (s.status ?? "idle") as Liveness;
     return { state: ["busy", "idle", "shell"].includes(st) ? st : "idle", session: s };
   }
   // セッションが無いときだけペインの有無を見る（ここで初めて Apple event を送る）
-  const termAlive = terms().some((t) => t.id === r.terminalId);
-  if (!termAlive) return { state: "closed" };
+  if (!paneAlive(r)) return { state: "closed" };
   // ペインはあるがセッションが無い: 起動直後か、claude が終わってシェルに戻った
   if (r.closedAt === undefined && now - Date.parse(r.createdAt) < 30000) return { state: "starting" };
   return { state: "exited" };
@@ -177,6 +176,7 @@ export function createCore(w: World) {
     if (!w.inSpecter) return;
     const own = findOwn();
     if (own) pane(own);
+    store.load();
   }
 
   function resolveSelf(): Self {
@@ -224,7 +224,16 @@ export function createCore(w: World) {
     return map;
   }
 
-  const lv = (r: AgentRecord, sessions: Map<string, SessionInfo>, terms: () => Term[]) => liveness(r, sessions, terms, w.now());
+  // close_child で閉じた記録のペインが一覧に無ければ、そのペインは二度と現れない（ペインの id は surface ごとの UUID）。
+  // 覚えておき、次からは Specter に聞かない。ほかの MCP にも分かるようにファイルにも足す。
+  // closedAt の無い記録は、別のペインで起動し直して terminalId が変わることがあるので覚えない。
+  const paneAlive = (terms: () => Term[]) => (r: AgentRecord): boolean => {
+    if (r.closedAt !== undefined && store.isGone(r.terminalId)) return false;
+    const alive = terms().some((t) => t.id === r.terminalId);
+    if (!alive && r.closedAt !== undefined) store.addGone(r.terminalId);
+    return alive;
+  };
+  const lv = (r: AgentRecord, sessions: Map<string, SessionInfo>, terms: () => Term[]) => liveness(r, sessions, paneAlive(terms), w.now());
 
   function whoami(): string {
     const self = resolveSelf();
@@ -235,10 +244,12 @@ export function createCore(w: World) {
     const kids = me.children.map((id) => reg.agents[id]).filter(Boolean) as AgentRecord[];
     const kidLines = kids.map((k) => {
       const l = lv(k, sessions, self.terms);
-      return `  - ${k.name} [${l.state}]「${k.title}」${k.selfStatus ? ` 〔${k.selfStatus.state}: ${k.selfStatus.note}〕` : ""}`;
+      const st = store.statusOf(k);
+      return `  - ${k.name} [${l.state}]「${k.title}」${st ? ` 〔${st.state}: ${st.note}〕` : ""}`;
     });
     const live = kids.filter((k) => isLive(lv(k, sessions, self.terms).state)).length;
     const canSpawn = me.depth + 1 > MAX_DEPTH ? 0 : Math.max(0, MAX_CHILDREN - live);
+    const myStatus = store.statusOf(me);
     const siblings = parent ? parent.children.filter((id) => id !== me.sessionId).map((id) => reg.agents[id]?.name).filter(Boolean) : [];
     return [
       self.session.host === "grok"
@@ -251,7 +262,7 @@ export function createCore(w: World) {
       siblings.length ? `兄弟: ${siblings.join(", ")}` : "兄弟: なし",
       `任された仕事: ${me.title || "-"}`,
       me.task ? `依頼文:\n${me.task}` : "",
-      `自分の状態: ${self.session.status ?? "?"}${me.selfStatus ? ` 〔${me.selfStatus.state}: ${me.selfStatus.note}〕` : ""}`,
+      `自分の状態: ${self.session.status ?? "?"}${myStatus ? ` 〔${myStatus.state}: ${myStatus.note}〕` : ""}`,
       `権限モード（子に引き継ぐ既定値）: ${me.permissionMode}`,
       `子（${kids.length}人、動いているのは${live}人）:`,
       ...(kidLines.length ? kidLines : ["  なし"]),
@@ -390,7 +401,8 @@ export function createCore(w: World) {
       if (!r) return;
       const l = lv(r, sessions, terms);
       if (!showClosed && !isRoot && (l.state === "closed")) return;
-      const st = r.selfStatus ? ` 〔${r.selfStatus.state}: ${r.selfStatus.note}・${ago(Date.parse(r.selfStatus.at), w.now())}〕` : "";
+      const ss = store.statusOf(r);
+      const st = ss ? ` 〔${ss.state}: ${ss.note}・${ago(Date.parse(ss.at), w.now())}〕` : "";
       const you = id === meId ? "  ← あなた" : "";
       const head = isRoot ? "" : prefix + (last ? "└─ " : "├─ ");
       lines.push(`${head}${r.name} [${l.state}] 深さ${r.depth}「${r.title || "-"}」${st}${you}`);
@@ -417,11 +429,12 @@ export function createCore(w: World) {
     const sessions = liveSessions(self);
     const l = lv(r, sessions, self.terms);
     const t = w.transcript(r.sessionId, a.tail ?? 15);
+    const ss = store.statusOf(r);
     const rel = r.sessionId === self.rec.sessionId ? "自分" : isDescendant(reg, self.rec.sessionId, r) ? "子孫" : "子孫ではない";
     return [
       `${r.name} [${l.state}]（${rel}）深さ${r.depth}「${r.title}」`,
       `親: ${r.parent ? reg.agents[r.parent]?.name : "なし"} / 子: ${r.children.map((c) => reg.agents[c]?.name).filter(Boolean).join(", ") || "なし"}`,
-      r.selfStatus ? `本人の申告: ${r.selfStatus.state}: ${r.selfStatus.note}（${ago(Date.parse(r.selfStatus.at), w.now())}）` : "本人の申告: なし",
+      ss ? `本人の申告: ${ss.state}: ${ss.note}（${ago(Date.parse(ss.at), w.now())}）` : "本人の申告: なし",
       `最後の動き: ${t.lastAt ? ago(Date.parse(t.lastAt), w.now()) : "記録なし"} / 終えたターン数: ${t.turns}`,
       t.path ? `会話記録: ${t.path}` : "会話記録: まだ無い",
       "",
@@ -431,9 +444,7 @@ export function createCore(w: World) {
 
   function setStatus(a: { state: string; note: string }): string {
     const self = resolveSelf();
-    store.update((reg) => {
-      reg.agents[self.rec.sessionId].selfStatus = { state: a.state, note: a.note, at: new Date(w.now()).toISOString() };
-    });
+    store.writeStatus(self.rec.sessionId, { state: a.state, note: a.note, at: new Date(w.now()).toISOString() });
     return `状態を残した: ${a.state}: ${a.note}`;
   }
 
