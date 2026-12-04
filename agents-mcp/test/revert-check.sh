@@ -13,13 +13,14 @@ for p in test/reverts/*.patch; do
   n=$((n+1))
   name=${p:t:r}
   pat=$(sed -n '1s/^# test: //p' "$p")
-  git apply "$p" || { echo "当たらない: $p"; bad=1; continue; }
+  patch -s -p1 --no-backup-if-mismatch < "$p" || { echo "当たらない: $p"; git checkout -- src; bad=1; continue; }
   bun test src -t "$pat" > "$LOG_DIR/$name.reverted.log" 2>&1; rc_rev=$?
-  git apply -R "$p"
+  patch -s -R -p1 --no-backup-if-mismatch < "$p"
   git diff --quiet -- src || { echo "戻せなかった: $p"; exit 3; }
   bun test src -t "$pat" > "$LOG_DIR/$name.clean.log" 2>&1; rc_clean=$?
-  ran=$(grep -cE '^\(fail\)|^\(pass\)' "$LOG_DIR/$name.reverted.log")
-  fails=$([ $rc_rev -ne 0 ] && [ "$ran" -gt 0 ] && echo yes || echo no)
+  # 対応するテストが走って落ちたこと（読み込みの失敗ではないこと）を数で見る
+  nfail=$(sed -nE 's/^ *([0-9]+) fail$/\1/p' "$LOG_DIR/$name.reverted.log")
+  fails=$([ $rc_rev -ne 0 ] && [ "${nfail:-0}" -gt 0 ] && echo yes || echo no)
   passes=$([ $rc_clean -eq 0 ] && echo yes || echo no)
   printf "%s\t%s\t%s\t%s\n" "$name" "$pat" "$fails" "$passes" >> "$LOG_DIR/revert-check.tsv"
   [ "$fails" = yes ] && [ "$passes" = yes ] || bad=1
