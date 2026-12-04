@@ -21,7 +21,7 @@ Specter は Ghostty v1.4.0（MIT）を改名したターミナルで、公式の
 | インストール先 | `~/Applications/Specter.app` |
 | 設定ファイル | `~/.config/specter/config.ghostty` |
 | MCP サーバー | `~/Documents/specter/agents-mcp` |
-| MCP の記録 | `~/.specter/agents.json`、子に渡した文は `~/.specter/run/<セッションID>/` |
+| MCP の記録 | `~/.specter/agents.json`、状態は `~/.specter/status/<セッションID>.json`、閉じたペインは `~/.specter/gone-terminals`、子に渡した文は `~/.specter/run/<セッションID>/` |
 
 ## コミット
 

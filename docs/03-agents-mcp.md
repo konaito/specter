@@ -2,7 +2,7 @@
 
 Specter の中で動く Claude Code または Grok が、子の Claude Code を分割ペインに起動するための MCP サーバー。子も同じように孫を起動できる。親が Claude Code のときは、連絡に SendMessage を使う。親が Grok のときは、子が最後の返答に結論を書き、親は `inspect_agent` で読む。
 
-ソースは `agents-mcp/src/` で、bun で動く。ホストごとの差は `claude-host.ts` と `grok-host.ts` に置く。
+ソースは `agents-mcp/src/` で、bun で動く。道具の中身は `core.ts`、MCP への登録は `index.ts`、レジストリは `registry.ts`、AppleScript と本物の Specter・プロセスは `world.ts` に置く。ホストごとの差は `claude-host.ts` と `grok-host.ts` に置く。テストは `core.ts` に偽の World（`src/testing/fake-world.ts`）を渡して動かす。
 
 ## 仕組み
 
@@ -11,6 +11,8 @@ Specter の中で動く Claude Code または Grok が、子の Claude Code を�
 | 自分の特定 | 祖先をたどり、先に Claude の `~/.claude/sessions/<pid>.json` を探す。無ければ、コマンド名が `grok` の祖先が開いている `~/.grok/sessions/<cwd>/<id>/` を使う。cwd は `summary.json` の `info.cwd`。名前は `grok-` にセッション ID の先頭8文字を付けたもの。tty から Specter のペインを引く |
 | 分割 | Specter の AppleScript の `split <terminal> direction down/right with configuration` |
 | 親子関係 | `~/.specter/agents.json` に記録する。Specter は分割の木構造を外に出さないため。Claude Town と ccn に親を伝えるために、子の最初の文の1行目に from 行を付ける |
+| 状態 | `set_status` は `~/.specter/status/<セッションID>.json` に書く。agents.json の `selfStatus`（前の版が書いたもの）とは、時刻の新しいほうを使う |
+| 閉じたペイン | close_child で閉じた記録のペインが一覧に無ければ、その id を `~/.specter/gone-terminals` に足し、次からは Specter に聞かない。ペインの id は surface ごとの UUID で、二度と現れない |
 | 連絡 | 子は `claude --name <名前>` で起動する。親が Claude のとき、その名前が SendMessage の宛先になる。親が Grok のとき、子は最後の返答に結論を書き、親は `inspect_agent` で読む。動いている子への追加の文は送らない |
 | 様子 | Claude のセッション状態（busy・idle）と、会話記録 `~/.claude/projects/*/<セッションID>.jsonl` を読む。Grok の親は、プロセスが生きていれば idle とする |
 
