@@ -10,6 +10,7 @@ import { join } from "node:path";
 
 const argv = process.argv.slice(2);
 const labels: { label: string; entry: string }[] = [];
+const extras: string[] = []; // 状態のディレクトリに一緒に置くファイル（例: 前の MCP が残した gone-terminals）
 let runs = 7, delay = 0, tool = "whoami", out = "", registry = join(homedir(), ".specter", "agents.json");
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -19,6 +20,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--out") out = argv[++i];
   else if (a === "--registry") registry = argv[++i];
   else if (a === "--delay") delay = Number(argv[++i]);
+  else if (a === "--extra") extras.push(argv[++i]);
 }
 const args: Record<string, Record<string, unknown>> = { whoami: {}, list_tree: {}, set_status: { state: "working", note: "bench" } };
 
@@ -29,6 +31,7 @@ for (let run = 0; run < runs; run++) {
   for (const { label, entry } of order) {
     const stateDir = mkdtempSync(join(tmpdir(), `sa-cold-${label}-`));
     copyFileSync(registry, join(stateDir, "agents.json"));
+    for (const e of extras) copyFileSync(e, join(stateDir, e.split("/").pop()!));
     const env = { ...process.env, SPECTER_AGENTS_STATE_DIR: stateDir } as Record<string, string>;
     const client = new Client({ name: "sa-cold", version: "0" });
     const t0 = performance.now();
