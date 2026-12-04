@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionInfo } from "../host.ts";
-import type { Term, World } from "../core.ts";
+import { DEFAULT_MAX_DEPTH, type Term, type World } from "../core.ts";
 
 export type FakeOptions = {
   maxDepth?: number;
@@ -53,7 +53,7 @@ export function fakeWorld(opts: FakeOptions = {}) {
 
   const world: World = {
     stateDir,
-    maxDepth: opts.maxDepth ?? 3,
+    maxDepth: opts.maxDepth ?? DEFAULT_MAX_DEPTH,
     maxChildren: opts.maxChildren ?? 4,
     inSpecter: true,
     findOwn: () => (own && sessions.get(own.sessionId)) ?? own,

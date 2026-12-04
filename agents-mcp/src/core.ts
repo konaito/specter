@@ -6,6 +6,9 @@ import { withFromLine } from "./from-line.ts";
 import { NotInSpecter } from "./pane.ts";
 import { registryStore, type AgentRecord, type Registry } from "./registry.ts";
 
+// 深さの上限の既定。人が開いたセッションが0、子が1、孫が2。~/.claude/CLAUDE.md の「委譲」で、ひ孫（3）は作らない
+export const DEFAULT_MAX_DEPTH = 2;
+
 export type Term = { id: string; tty: string; title: string };
 export type Direction = "down" | "right";
 

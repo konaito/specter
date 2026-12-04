@@ -7,7 +7,7 @@ import { findOwnGrok, grokPermissionModeOf } from "./grok-host.ts";
 import { readNodeName } from "./from-line.ts";
 import { pidAlive, sh } from "./proc.ts";
 import { NotInSpecter, findPane } from "./pane.ts";
-import type { Direction, Term, World } from "./core.ts";
+import { DEFAULT_MAX_DEPTH, type Direction, type Term, type World } from "./core.ts";
 
 export const BUNDLE_ID = "jp.fybe.specter";
 
@@ -104,7 +104,7 @@ function specterTerminals(): Term[] {
 export function realWorld(env: Record<string, string | undefined> = process.env): World {
   return {
     stateDir: env.SPECTER_AGENTS_STATE_DIR ?? join(homedir(), ".specter"),
-    maxDepth: Number(env.SPECTER_AGENTS_MAX_DEPTH ?? 3),
+    maxDepth: Number(env.SPECTER_AGENTS_MAX_DEPTH ?? DEFAULT_MAX_DEPTH),
     maxChildren: Number(env.SPECTER_AGENTS_MAX_CHILDREN ?? 4),
     inSpecter: inSpecterEnv(env),
     findOwn(known) {

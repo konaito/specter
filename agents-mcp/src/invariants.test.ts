@@ -243,7 +243,7 @@ test.failing("I9 の反例: 一覧の3つの Apple event の間にペインが1�
   expect(got === "MISMATCH" || (got as any[]).find((t) => t.id === "B")?.tty === "/dev/ttys002").toBe(true);
 });
 
-test.failing("I10 の反例: 深さの上限の既定は3で、CLAUDE.md の「孫（深さ2）まで」とずれている", () => {
+test("I10: 深さの上限の既定は、CLAUDE.md の「孫（深さ2）まで」に合う", () => {
   expect(realWorld({}).maxDepth).toBeLessThanOrEqual(2);
 });
 
