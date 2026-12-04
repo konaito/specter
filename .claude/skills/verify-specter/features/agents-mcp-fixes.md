@@ -1,0 +1,29 @@
+# 直した不具合と不変条件（agents-mcp）
+
+これまでに直した specter-agents の不具合を property test にしたものと、親子ツリーの不変条件の検査です（agents-mcp/src/fixes.test.ts、agents-mcp/src/invariants.test.ts）。台帳は本体の checkout の artifacts/own/fixes.tsv と invariants-ts.tsv にあります。
+
+## Sub-features
+
+- 不具合7件の property test（931f7e5 が2件、41f94ee、f5b91d7、3dff95e、f178c55、f28de85）
+- 逆パッチ7件（agents-mcp/test/reverts/*.patch）で、それぞれのテストが落ちること
+- ツリーの不変条件（I1〜I5、I11、I12）の乱数・網羅の検査
+- 成り立たない不変条件（I4〜I10、I11 の旧版）の反例。test.failing で残してある
+
+## How to get to it (user POV)
+
+- 開発者が agents-mcp を直した後に回す。利用者から直接は見えない。
+
+## Driving it with verify-specter
+
+Preconditions:
+
+- agents-mcp/src に未コミットの変更が無い。
+
+- **テスト。** `scripts/agents_mcp.sh`。最後の行が `bun test exit=0  typecheck exit=0`。
+- **逆パッチ。** `OUT=<dir> scripts/mcp_revert.sh`。`<dir>/mcp-revert/revert-check.tsv` の reverted_fails と clean_passes が全部 yes、最後の行が `patches=7`。
+
+## Gotchas
+
+- test.failing の反例テストが「passed」で落ちたら、反例が直った印。テストの failing を外し、台帳の分類を書き換える。
+- 逆パッチが当たらなくなったら（コードを動かした）、同じ不具合を入れ直す形でパッチを作り直す。`git diff --relative` を agents-mcp の中で取り、1行目に `# test: <テスト名>` を足す。
+- I1〜I5 の網羅（長さ3まで、4,369列）は数十秒かかる。
