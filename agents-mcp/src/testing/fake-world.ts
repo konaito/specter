@@ -1,6 +1,6 @@
 // テスト用の偽の World。Specter のペイン、Claude のセッション、プロセス、時計を記憶の中で動かす。
 // 本物の Specter・osascript・ps は呼ばない。レジストリだけは一時ディレクトリの本物のファイルに書く。
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionInfo } from "../host.ts";
@@ -16,8 +16,13 @@ export type FakeOptions = {
 
 export type Call = { op: "split" | "equalize" | "close" | "focus"; id: string; at: number; terms: string[] };
 
+// 作った一時ディレクトリは、テストのプロセスが終わるときにまとめて消す
+const made: string[] = [];
+process.on("exit", () => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+
 export function fakeWorld(opts: FakeOptions = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), "sa-fake-"));
+  made.push(stateDir);
   let now = Date.parse("2026-12-05T00:00:00.000Z");
   let nextPid = 1000, nextTerm = 1, nextUuid = 1;
   const terms: Term[] = [];

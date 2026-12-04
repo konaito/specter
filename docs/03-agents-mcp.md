@@ -12,7 +12,7 @@ Specter の中で動く Claude Code または Grok が、子の Claude Code を�
 | 分割 | Specter の AppleScript の `split <terminal> direction down/right with configuration` |
 | 親子関係 | `~/.specter/agents.json` に記録する。Specter は分割の木構造を外に出さないため。Claude Town と ccn に親を伝えるために、子の最初の文の1行目に from 行を付ける |
 | 状態 | `set_status` は `~/.specter/status/<セッションID>.json` に書く。agents.json の `selfStatus`（前の版が書いたもの）とは、時刻の新しいほうを使う |
-| 閉じたペイン | close_child で閉じた記録のペインが一覧に無ければ、その id を `~/.specter/gone-terminals` に足し、次からは Specter に聞かない。ペインの id は surface ごとの UUID で、二度と現れない |
+| 閉じたペイン | close_child で閉じてから60秒より後に、その記録のペインが一覧に無ければ、id を `~/.specter/gone-terminals` に足し、次からは Specter に聞かない。ペインの id は surface ごとの UUID。閉じた直後は Close Terminal の undo（undo-timeout、既定5秒）で同じ surface が戻りうるので、60秒待つ |
 | 連絡 | 子は `claude --name <名前>` で起動する。親が Claude のとき、その名前が SendMessage の宛先になる。親が Grok のとき、子は最後の返答に結論を書き、親は `inspect_agent` で読む。動いている子への追加の文は送らない |
 | 様子 | Claude のセッション状態（busy・idle）と、会話記録 `~/.claude/projects/*/<セッションID>.jsonl` を読む。Grok の親は、プロセスが生きていれば idle とする |
 

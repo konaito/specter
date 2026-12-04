@@ -4,7 +4,7 @@
 // サイドは交互（A, B, B, A, …）。毎回サーバーを立て直し、レジストリの写しも毎回作り直す。本物の ~/.specter には書かない。
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir, loadavg } from "node:os";
 import { join } from "node:path";
 
@@ -44,6 +44,7 @@ for (let run = 0; run < runs; run++) {
     await client.callTool({ name: tool, arguments: args[tool] ?? {} });
     const t3 = performance.now();
     await client.close();
+    rmSync(stateDir, { recursive: true, force: true });
     const head = String(r.content?.[0]?.text ?? "").split("\n")[0].slice(0, 80);
     rows.push({ side: label, run, connectMs: t1 - t0, firstMs: t2 - t1, secondMs: t3 - t2, error: !!r.isError, head, load1: loadavg()[0] });
   }

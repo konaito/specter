@@ -13,7 +13,7 @@
 // - このスクリプトは Specter のペインの中の claude の子孫として走らせる（自分の特定が祖先をたどるため）。
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 
@@ -130,5 +130,5 @@ for (const t of TOOLS) {
 }
 console.log(`response mismatches: ${mismatches} / ${(rounds + 1) * TOOLS.length} (tool × round)  registry after: ${registryMatch ? "identical" : "DIFFERENT"}`);
 if (out) writeFileSync(out, JSON.stringify({ labels, rounds, registry, inspectName, summary, mismatches, registryMatch, rows }, null, 2));
-for (const s of sides) await s.client.close();
+for (const s of sides) { await s.client.close(); rmSync(s.stateDir, { recursive: true, force: true }); }
 process.exit(0);

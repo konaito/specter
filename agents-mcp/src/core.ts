@@ -37,6 +37,8 @@ export type World = {
 
 // ---------- ツリーの純粋な関数 ----------
 
+export const GONE_AFTER_MS = 60000;
+
 export type Liveness = "busy" | "idle" | "shell" | "starting" | "exited" | "closed";
 
 export function hostOf(r: AgentRecord): HostKind {
@@ -224,13 +226,15 @@ export function createCore(w: World) {
     return map;
   }
 
-  // close_child で閉じた記録のペインが一覧に無ければ、そのペインは二度と現れない（ペインの id は surface ごとの UUID）。
+  // close_child で閉じてから GONE_AFTER_MS より後に一覧に無いペインは、もう現れない（ペインの id は surface ごとの UUID）。
   // 覚えておき、次からは Specter に聞かない。ほかの MCP にも分かるようにファイルにも足す。
+  // 閉じた直後は、Close Terminal の undo（undo-timeout、既定5秒）で同じ surface が戻りうるので覚えない。
   // closedAt の無い記録は、別のペインで起動し直して terminalId が変わることがあるので覚えない。
   const paneAlive = (terms: () => Term[]) => (r: AgentRecord): boolean => {
-    if (r.closedAt !== undefined && store.isGone(r.terminalId)) return false;
+    const settled = r.closedAt !== undefined && w.now() - Date.parse(r.closedAt) > GONE_AFTER_MS;
+    if (settled && store.isGone(r.terminalId)) return false;
     const alive = terms().some((t) => t.id === r.terminalId);
-    if (!alive && r.closedAt !== undefined) store.addGone(r.terminalId);
+    if (!alive && settled) store.addGone(r.terminalId);
     return alive;
   };
   const lv = (r: AgentRecord, sessions: Map<string, SessionInfo>, terms: () => Term[]) => liveness(r, sessions, paneAlive(terms), w.now());
