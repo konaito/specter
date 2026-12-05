@@ -206,14 +206,14 @@ test.failing("I4 の反例: fork したセッションはレジストリに無�
   expect(me.depth).toBeGreaterThanOrEqual(grand.depth);
 });
 
-test.failing("I7 の反例: close_child はレジストリのロックを持ったまま kill を待つので、他のエージェントのロック待ち（10秒）を超える", () => {
+test("I7: close_child は kill の待ちをロックの外で行い、他のエージェントのロック待ち（10秒）を超えて持たない", () => {
   const f = fakeWorld({ ignoreSigterm: true });
   const root = f.openRoot("p");
   f.actAs(root);
   const core = createCore(f.world);
   for (let i = 0; i < 2; i++) core.spawnChild(core.resolveSelf(), { title: "t", task: "x" });
   const kids = core.store.load().agents[root.sessionId].children;
-  // 子の下に孫を3人ずつ作る（子として動かす）。SIGTERM で終わらないと1体3秒待つので、4体で12秒
+  // 子の下に孫を3人ずつ作る（子として動かす）。SIGTERM で終わらないと3秒待つ。直す前は1体ずつロックの中で待ち、4体で12秒持っていた
   for (const k of kids) {
     const c = createCore(f.worldAs(f.sessions.get(k)!));
     for (let i = 0; i < 3; i++) c.spawnChild(c.resolveSelf(), { title: "g", task: "x" });
@@ -224,8 +224,15 @@ test.failing("I7 の反例: close_child はレジストリのロックを持っ�
   const sleep = f.world.sleep;
   f.world.sleep = (ms) => { if (existsSync(lockDir)) held += ms; sleep(ms); };
   const name = core.store.load().agents[kids[0]].name;
-  core.closeChild({ name, recursive: true });
+  expect(core.closeChild({ name, recursive: true })).toContain("閉じた: ");
   expect(held).toBeLessThanOrEqual(LOCK_WAIT_MS);
+  // 子と孫3人の4体に closedAt が付き、ペインも閉じた
+  const reg = core.store.load();
+  const closed = [kids[0], ...reg.agents[kids[0]].children].map((id) => reg.agents[id]);
+  expect(closed.length).toBe(4);
+  for (const r of closed) expect(r.closedAt).toBeDefined();
+  expect(f.calls.filter((c) => c.op === "close").map((c) => c.id).sort()).toEqual(closed.map((r) => r.terminalId).sort());
+  expect(reg.agents[kids[1]].closedAt).toBeUndefined();
 });
 
 test("I8: ロックを持ったまま MCP が落ちると agents.lock が残るが、古くなれば次の書き込みが消して取り直す", () => {

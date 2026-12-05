@@ -357,43 +357,50 @@ export function createCore(w: World) {
     try { return w.equalize(target); } catch { return false; }
   }
 
-  function closeAgent(target: AgentRecord, recursive: boolean, reg: Registry, sessions: Map<string, SessionInfo>, terms: () => Term[]): string[] {
-    const done: string[] = [];
+  // 閉じる相手を、子孫から先に並べる（recursive のとき、もう閉じた子孫は飛ばす）
+  function closeOrder(target: AgentRecord, recursive: boolean, reg: Registry): AgentRecord[] {
+    const out: AgentRecord[] = [];
     if (recursive) {
       for (const cid of target.children) {
         const c = reg.agents[cid];
-        if (c && !c.closedAt) done.push(...closeAgent(c, true, reg, sessions, terms));
+        if (c && !c.closedAt) out.push(...closeOrder(c, true, reg));
       }
     }
-    const s = sessions.get(target.sessionId);
-    if (s && w.pidAlive(s.pid)) {
-      try { w.kill(s.pid); } catch {}
-      // 3秒まで待つ。間隔を細かくして、終わった直後に次へ進む
-      for (let i = 0; i < 150 && w.pidAlive(s.pid); i++) w.sleep(20);
-    }
-    if (terms().some((t) => t.id === target.terminalId)) {
-      try { w.closeTerminal(target.terminalId); } catch {}
-    }
-    target.closedAt = new Date(w.now()).toISOString();
-    done.push(target.name);
-    return done;
+    out.push(target);
+    return out;
   }
 
   function closeChild(a: { name: string; recursive?: boolean }): string {
     const self = resolveSelf();
     const sessions = liveSessions(self);
-    const closed = store.update((reg) => {
-      const r = findByName(reg, a.name);
-      if (!r) throw new Error(`「${a.name}」はツリーに無い`);
-      if (!isDescendant(reg, self.rec.sessionId, r)) throw new Error(`「${a.name}」は自分の子孫ではないので閉じられない`);
-      const liveKids = r.children.map((c) => reg.agents[c]).filter((c) => c && isLive(lv(c, sessions, self.terms).state));
-      if (liveKids.length && !a.recursive) {
-        throw new Error(`「${a.name}」にはまだ動いている子がいる（${liveKids.map((c) => c!.name).join(", ")}）。まとめて閉じるなら recursive: true`);
+    // 1. 確かめて、閉じる相手を決める。読むだけなのでロックは取らない
+    const reg = store.load();
+    const r = findByName(reg, a.name);
+    if (!r) throw new Error(`「${a.name}」はツリーに無い`);
+    if (!isDescendant(reg, self.rec.sessionId, r)) throw new Error(`「${a.name}」は自分の子孫ではないので閉じられない`);
+    const liveKids = r.children.map((c) => reg.agents[c]).filter((c) => c && isLive(lv(c, sessions, self.terms).state));
+    if (liveKids.length && !a.recursive) {
+      throw new Error(`「${a.name}」にはまだ動いている子がいる（${liveKids.map((c) => c!.name).join(", ")}）。まとめて閉じるなら recursive: true`);
+    }
+    const targets = closeOrder(r, !!a.recursive, reg).map((x) => ({ sessionId: x.sessionId, name: x.name, terminalId: x.terminalId }));
+    const ids = [r, ...(a.recursive ? descendants(reg, r) : [])].map((x) => x.terminalId);
+    const parentTerm = r.parent ? reg.agents[r.parent]?.terminalId : undefined;
+
+    // 2. claude を終わらせてペインを閉じる。kill の待ちと osascript は長くかかりうるので、ロックの外で行う（I7）。
+    // SIGTERM を全員に送ってから、まとめて3秒まで待つ。間隔を細かくして、全員が終わった直後に次へ進む
+    const pids = targets.map((t) => sessions.get(t.sessionId)?.pid).filter((p): p is number => p !== undefined && w.pidAlive(p));
+    for (const pid of pids) { try { w.kill(pid); } catch {} }
+    for (let i = 0; i < 150 && pids.some((p) => w.pidAlive(p)); i++) w.sleep(20);
+    for (const t of targets) {
+      if (self.terms().some((x) => x.id === t.terminalId)) {
+        try { w.closeTerminal(t.terminalId); } catch {}
       }
-      const ids = [r, ...(a.recursive ? descendants(reg, r) : [])].map((x) => x.terminalId);
-      const parentTerm = r.parent ? reg.agents[r.parent]?.terminalId : undefined;
-      return { names: closeAgent(r, !!a.recursive, reg, sessions, self.terms), ids, parentTerm };
-    });
+    }
+
+    // 3. 閉じたことだけを、ロックの中で sessionId を指して書く
+    const at = new Date(w.now()).toISOString();
+    store.update((reg) => { for (const t of targets) { const x = reg.agents[t.sessionId]; if (x) x.closedAt = at; } });
+    const closed = { names: targets.map((t) => t.name), ids, parentTerm };
     // 閉じた子の親のペイン（無ければ自分のペイン）があるタブの幅をそろえる
     const equalized = equalizeAfterClose(closed.ids, [closed.parentTerm, self.rec.terminalId].filter((x): x is string => !!x));
     return `閉じた: ${closed.names.join(", ")}${equalized ? "（残ったペインの幅をそろえた）" : ""}`;
