@@ -162,7 +162,7 @@ test.failing("I5 の反例: 子の上限は spawn のときにしか見ないの
   checkChildLimit(s);
 });
 
-test.failing("I6 の反例: 名前は一意でない。/rename や同じ名前の根で重なり、親が自分の子を close_child できなくなる", () => {
+test("I6: 名前が /rename や同じ名前の根で重なっても、親は自分の子を close_child できる", () => {
   const s = sim();
   s.apply({ k: "spawn", a: 0, name: "worker" });
   // 人が別のセッションを開いて同じ名前にする（Claude Code の /rename）
@@ -171,21 +171,42 @@ test.failing("I6 の反例: 名前は一意でない。/rename や同じ名前�
   const kid = s.reg().agents[root.children[0]];
   expect(kid.name).toBe("worker");
   const core = createCore(s.f.worldAs(s.f.sessions.get(root.sessionId)!));
-  // 自分の子「worker」を閉じたいが、findByName は新しいほうの根を返す
+  // 直す前は、findByName が新しいほうの根を返し、「子孫ではない」で断られた
+  expect(core.inspectAgent({ name: "worker" })).toContain("（子孫）");
   expect(core.closeChild({ name: "worker" })).toContain("閉じた: worker");
+  expect(s.reg().agents[kid.sessionId].closedAt).toBeDefined();
 });
 
-test.failing("I6 の反例（並行）: 別々の親が同じ名前で同時に spawn すると、どちらも同じ名前になる", () => {
+test("I6（並行）: 別々の親が同じ名前で同時に spawn しても、名前はロックの中で決めるので重ならない", () => {
   const f = fakeWorld();
   const a = f.openRoot("a"), b = f.openRoot("b");
   const coreB = createCore(f.worldAs(b));
   coreB.resolveSelf();
-  // a の MCP が分割している間に、b の MCP が同じ名前で spawn する（名前の空きはロックの外で決めている）
+  // a の MCP が分割している間に、b の MCP が同じ名前で spawn する（直す前は名前の空きをロックの外で決めていた）
   const wa: World = { ...f.worldAs(a), split: (p) => { coreB.spawnChild(coreB.resolveSelf(), { title: "t", task: "x", name: "worker" }); return f.world.split(p); } };
   const coreA = createCore(wa);
   coreA.spawnChild(coreA.resolveSelf(), { title: "t", task: "x", name: "worker" });
   const names = Object.values(coreA.store.load().agents).map((r) => r.name);
   expect(names.filter((n) => n === "worker").length).toBe(1);
+  expect(names).toContain("worker-2");
+});
+
+test("I6: ペインを割れなかった spawn の予約は、閉じた記録として残り、ツリーの形も名前も壊さない", () => {
+  const s = sim();
+  const root = s.agents()[0];
+  const w = s.f.worldAs(s.f.sessions.get(root.sessionId)!);
+  const core = createCore({ ...w, split: () => { throw new Error("AppleScript が失敗した: x"); } });
+  expect(() => core.spawnChild(core.resolveSelf(), { title: "t", task: "x", name: "worker" })).toThrow(/AppleScript/);
+  const kid = s.reg().agents[s.reg().agents[root.sessionId].children[0]];
+  expect(kid.name).toBe("worker");
+  expect(kid.closedAt).toBeDefined();
+  expect(kid.terminalId).toBe("");
+  checkTree(s);
+  checkChildLimit(s);
+  // 次の spawn は予約された名前を避け、閉じた予約は子の数に入らない
+  const c2 = createCore(w);
+  expect(c2.spawnChild(c2.resolveSelf(), { title: "t", task: "x", name: "worker" }).rec.name).toBe("worker-2");
+  expect(c2.listTree({}).split("\n").length).toBe(2);
 });
 
 test.failing("I4 の反例: fork したセッションはレジストリに無いので深さ0の根として登録され、深さの上限をすり抜ける", () => {

@@ -70,9 +70,14 @@ export function lineage(reg: Registry, r: AgentRecord): AgentRecord[] {
   return out;
 }
 
-export function findByName(reg: Registry, name: string): AgentRecord | undefined {
+// 名前から記録を引く。名前は /rename や人が開いたセッションで重なりうる（I6）ので、
+// meId を渡すと、自分の子孫、自分、それ以外の順に探す。同じ順位の中では、閉じていないもの、新しいものを選ぶ。
+export function findByName(reg: Registry, name: string, meId?: string): AgentRecord | undefined {
+  const rank = (a: AgentRecord) => !meId ? 0 : isDescendant(reg, meId, a) ? 0 : a.sessionId === meId ? 1 : 2;
   const hits = Object.values(reg.agents).filter((a) => a.name === name);
-  return hits.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  return hits.sort((a, b) => rank(a) - rank(b)
+    || Number(a.closedAt !== undefined) - Number(b.closedAt !== undefined)
+    || Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
 }
 
 export function isDescendant(reg: Registry, ancestorId: string, r: AgentRecord): boolean {
@@ -234,6 +239,7 @@ export function createCore(w: World) {
   // 閉じた直後は、Close Terminal の undo（undo-timeout、既定5秒）で同じ surface が戻りうるので覚えない。
   // closedAt の無い記録は、別のペインで起動し直して terminalId が変わることがあるので覚えない。
   const paneAlive = (terms: () => Term[]) => (r: AgentRecord): boolean => {
+    if (!r.terminalId) return false; // spawn が予約したが、まだ（あるいはついに）ペインを割っていない記録
     const settled = r.closedAt !== undefined && w.now() - Date.parse(r.closedAt) > GONE_AFTER_MS;
     if (settled && store.isGone(r.terminalId)) return false;
     const alive = terms().some((t) => t.id === r.terminalId);
@@ -297,13 +303,27 @@ export function createCore(w: World) {
     const anchor = liveKids.length === 0 ? me : liveKids[liveKids.length - 1];
     const direction: Direction = liveKids.length === 0 ? "down" : "right";
 
-    const taken = new Set<string>([...Object.values(reg0.agents).map((x) => x.name), ...[...sessions.values()].map((s) => s.name ?? "")]);
-    const name = childName(a.name, me, taken);
-
-    const sessionId = w.uuid();
     const cwd = a.cwd ?? self.session.cwd;
     if (!existsSync(cwd)) throw new Error(`作業ディレクトリが無い: ${cwd}`);
     const mode: PermissionMode = a.permission_mode ?? (me.permissionMode as PermissionMode) ?? "default";
+    const sessionId = w.uuid();
+
+    // 名前はロックの中で決め、ペインを割る前に記録を予約する（I6）。
+    // ロックの外で空きを見ると、別の親が同じ名前で同時に spawn したときに両方が同じ名前になる。
+    // 予約した記録は terminalId が空なので、ペインを割るまでは closed に見える。
+    const liveNames = [...sessions.values()].map((s) => s.name ?? "");
+    const rec = store.update((reg) => {
+      const parent = reg.agents[me.sessionId];
+      const taken = new Set<string>([...Object.values(reg.agents).map((x) => x.name), ...liveNames]);
+      const r: AgentRecord = {
+        sessionId, name: childName(a.name, parent, taken), parent: me.sessionId, children: [], depth: me.depth + 1, terminalId: "", tty: "",
+        title: a.title, task: a.task, cwd, permissionMode: mode, host: "claude", createdAt: new Date(w.now()).toISOString(),
+      };
+      reg.agents[sessionId] = r;
+      parent.children.push(sessionId);
+      return structuredClone(r);
+    });
+    const name = rec.name;
 
     const lin = lineage(reg0, me).map((x) => x.name);
     const runDir = join(RUN_DIR, sessionId);
@@ -321,15 +341,20 @@ export function createCore(w: World) {
 
     // 直前の子のペインを半分に割るので、そのままだと子の幅が 4:2:1:1 になる。
     // 分割の直後に equalize_splits でタブ全体の比率を葉の数に合わせ、子の列を等幅にする。
-    const { id: terminalId, tty, equalized } = w.split({ anchor: anchor.terminalId, direction, cwd, command });
-
-    const rec: AgentRecord = {
-      sessionId, name, parent: me.sessionId, children: [], depth: me.depth + 1, terminalId, tty,
-      title: a.title, task: a.task, cwd, permissionMode: mode, host: "claude", createdAt: new Date(w.now()).toISOString(),
-    };
+    let split: { id: string; tty: string; equalized: boolean };
+    try {
+      split = w.split({ anchor: anchor.terminalId, direction, cwd, command });
+    } catch (e) {
+      // 割れなかった予約は閉じた記録として残す（記録は消さない）
+      store.update((reg) => { const r = reg.agents[sessionId]; if (r) r.closedAt = new Date(w.now()).toISOString(); });
+      throw e;
+    }
+    const { id: terminalId, tty, equalized } = split;
+    rec.terminalId = terminalId;
+    rec.tty = tty;
     store.update((reg) => {
-      reg.agents[sessionId] = rec;
-      reg.agents[me.sessionId].children.push(sessionId);
+      const r = reg.agents[sessionId];
+      if (r) { r.terminalId = terminalId; r.tty = tty; }
     });
 
     // 起動を待つ（セッションファイルが出るまで）。20秒まで待つ。間隔を細かくして、セッションが出た直後に返す
@@ -375,7 +400,7 @@ export function createCore(w: World) {
     const sessions = liveSessions(self);
     // 1. 確かめて、閉じる相手を決める。読むだけなのでロックは取らない
     const reg = store.load();
-    const r = findByName(reg, a.name);
+    const r = findByName(reg, a.name, self.rec.sessionId);
     if (!r) throw new Error(`「${a.name}」はツリーに無い`);
     if (!isDescendant(reg, self.rec.sessionId, r)) throw new Error(`「${a.name}」は自分の子孫ではないので閉じられない`);
     const liveKids = r.children.map((c) => reg.agents[c]).filter((c) => c && isLive(lv(c, sessions, self.terms).state));
@@ -436,7 +461,7 @@ export function createCore(w: World) {
   function inspectAgent(a: { name: string; tail?: number }): string {
     const self = resolveSelf();
     const reg = store.load();
-    const r = findByName(reg, a.name);
+    const r = findByName(reg, a.name, self.rec.sessionId);
     if (!r) throw new Error(`「${a.name}」はツリーに無い。list_tree で名前を確かめて`);
     const sessions = liveSessions(self);
     const l = lv(r, sessions, self.terms);
@@ -462,7 +487,7 @@ export function createCore(w: World) {
 
   function focusAgent(a: { name: string }): string {
     const self = resolveSelf();
-    const r = findByName(store.load(), a.name);
+    const r = findByName(store.load(), a.name, self.rec.sessionId);
     if (!r) throw new Error(`「${a.name}」はツリーに無い`);
     if (!self.terms().some((t) => t.id === r.terminalId)) throw new Error(`「${a.name}」のペインはもう無い`);
     w.focus(r.terminalId);
