@@ -71,7 +71,7 @@ Specter の外のセッションでは、ツールを1つも出さない。判�
 
 | 変数 | 既定 | 中身 |
 |---|---|---|
-| `SPECTER_AGENTS_MAX_DEPTH` | 3 | 深さの上限。根が0、子が1 |
+| `SPECTER_AGENTS_MAX_DEPTH` | 2 | 深さの上限。根が0、子が1、孫が2。既定の2では孫は子を作れない |
 | `SPECTER_AGENTS_MAX_CHILDREN` | 4 | 1人が同時に動かせる子の数 |
 | `SPECTER_AGENTS_STATE_DIR` | `~/.specter` | 記録の置き場所 |
 
@@ -79,7 +79,7 @@ Specter の外のセッションでは、ツールを1つも出さない。判�
 
 ```sh
 claude mcp remove --scope user specter-agents
-claude mcp add --scope user -e SPECTER_AGENTS_MAX_DEPTH=2 specter-agents -- \
+claude mcp add --scope user -e SPECTER_AGENTS_MAX_CHILDREN=3 specter-agents -- \
   /Users/konaito/.bun/bin/bun run /Users/konaito/Documents/specter/agents-mcp/src/index.ts
 ```
 
