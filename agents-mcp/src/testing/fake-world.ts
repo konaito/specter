@@ -112,6 +112,10 @@ export function fakeWorld(opts: FakeOptions = {}) {
       const t = addPane(name);
       return startSession(sessionId, name, stateDir, t.tty);
     },
+    // tty のペインで fork したセッション。Claude Code のデーモンの裏の pty で動き、ペインはそのペインに解決する
+    openFork(tty: string, name = "fork"): SessionInfo {
+      return startSession(world.uuid(), name, stateDir, tty);
+    },
     // MCP を起動したのはこのセッション
     actAs(s: SessionInfo) { own = s; },
     // そのセッションの MCP から見た World（エージェントごとに MCP のプロセスは別）

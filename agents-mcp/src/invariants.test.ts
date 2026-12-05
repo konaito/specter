@@ -22,7 +22,8 @@ type Op =
   | { k: "rename"; a: number; name: string }
   | { k: "root"; name: string }
   | { k: "status"; a: number }
-  | { k: "wait"; ms: number };
+  | { k: "wait"; ms: number }
+  | { k: "fork"; a: number };
 
 type Sim = ReturnType<typeof sim>;
 
@@ -56,6 +57,14 @@ function sim(opts: { maxDepth?: number; maxChildren?: number } = {}) {
         case "root": { const s = f.openRoot(op.name); coreOf(s.sessionId)!.resolveSelf(); break; }
         case "status": { const a = pick(as, op.a); const c = a && coreOf(a.sessionId); if (c) c.setStatus({ state: "working", note: "n" }); break; }
         case "wait": f.advance(op.ms); break;
+        // a のペインで fork したセッション（新しい sessionId。ペインは a のペインに解決する）が道具を呼ぶ
+        case "fork": {
+          const a = pick(as, op.a);
+          if (!a || !f.terms.some((t) => t.id === a.terminalId)) break;
+          const s = f.openFork(a.tty);
+          coreOf(s.sessionId)!.resolveSelf();
+          break;
+        }
       }
     } catch (e) {
       // 上限・子孫でない・動いている子がいる、は道具が断る正しい失敗。それ以外は不具合として外に出す
@@ -95,7 +104,9 @@ function liveKids(s: Sim, id: string): number {
   const { agents } = s.reg();
   const sessions = s.f.world.sessions();
   const terms = s.f.world.terminals();
-  return agents[id].children.filter((c) => isLive(liveness(agents[c], sessions, (r) => terms.some((t) => t.id === r.terminalId), s.f.now()).state)).length;
+  // 子の数はペインの数で数える。fork（I4）は同じペインで動く別のセッションで、人の操作なので MCP は断れない
+  const live = agents[id].children.filter((c) => isLive(liveness(agents[c], sessions, (r) => terms.some((t) => t.id === r.terminalId), s.f.now()).state));
+  return new Set(live.map((c) => agents[c].terminalId)).size;
 }
 
 function checkChildLimit(s: Sim) {
@@ -114,9 +125,10 @@ const opBase = (n: number) => fc.oneof(
   fc.record({ k: fc.constant("hand" as const), a: fc.nat(n) }),
   fc.record({ k: fc.constant("status" as const), a: fc.nat(n) }),
   fc.record({ k: fc.constant("wait" as const), ms: fc.constantFrom(1000, 31000) }),
+  fc.record({ k: fc.constant("fork" as const), a: fc.nat(n) }),
 ) as fc.Arbitrary<Op>;
 
-test("I1〜I5: spawn・close・終了・手で閉じる・状態・時間の列を流しても、ツリーの形と上限が保たれる（乱数 300 列）", () => {
+test("I1〜I5: spawn・close・終了・手で閉じる・状態・時間・fork の列を流しても、ツリーの形と上限が保たれる（乱数 300 列）", () => {
   fc.assert(fc.property(fc.array(opBase(8), { maxLength: 25 }), fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 4 }), (ops, maxDepth, maxChildren) => {
     const s = sim({ maxDepth, maxChildren });
     for (const op of ops) { s.apply(op); checkTree(s); checkChildLimit(s); }
@@ -225,7 +237,7 @@ test("I6: ペインを割れなかった spawn の予約は、閉じた記録と
   expect(c2.listTree({}).split("\n").length).toBe(2);
 });
 
-test.failing("I4 の反例: fork したセッションはレジストリに無いので深さ0の根として登録され、深さの上限をすり抜ける", () => {
+test("I4: fork したセッションは、そのペインのエージェントと同じ親・同じ深さに登録され、深さの上限をすり抜けない", () => {
   const s = sim({ maxDepth: 2 });
   s.apply({ k: "spawn", a: 0 });
   s.apply({ k: "wait", ms: 1000 });
@@ -239,8 +251,28 @@ test.failing("I4 の反例: fork したセッションはレジストリに無�
   s.f.setPaneOf(fork.pid, grand.tty);
   const core = createCore(s.f.worldAs(fork));
   const me = core.resolveSelf().rec;
-  // fork は孫のペインにいるので、深さ2より浅くは数えないはず
+  // fork は孫のペインにいるので、深さ2より浅くは数えないはず（直す前は深さ0の根だった）
   expect(me.depth).toBeGreaterThanOrEqual(grand.depth);
+  expect(me.parent).toBe(grand.parent);
+  expect(() => core.spawnChild(core.resolveSelf(), { title: "t", task: "x" })).toThrow(/深さの上限/);
+  checkTree(s);
+  // fork は孫と同じペインなので、親の子の枠はペインの数で数え、増えない
+  const kidRec = s.reg().agents[grand.parent!];
+  const kidCore = createCore(s.f.worldAs(s.f.sessions.get(kidRec.sessionId)!));
+  expect(kidCore.whoami()).toContain(`あと作れる子: ${s.maxChildren - 1}人`);
+});
+
+test("I4: 根のペインで fork したセッションは、今までどおり深さ0の根になる", () => {
+  const s = sim();
+  const root = s.agents()[0];
+  const fork = { host: "claude" as const, pid: 99998, sessionId: "fork0001-0000-4000-8000-000000000000", cwd: s.f.stateDir, name: "fork" };
+  s.f.alive.add(fork.pid);
+  s.f.sessions.set(fork.sessionId, fork);
+  s.f.setPaneOf(fork.pid, root.tty);
+  const me = createCore(s.f.worldAs(fork)).resolveSelf().rec;
+  expect(me.depth).toBe(0);
+  expect(me.parent).toBeNull();
+  checkTree(s);
 });
 
 test("I7: close_child は kill の待ちをロックの外で行い、他のエージェントのロック待ち（10秒）を超えて持たない", () => {

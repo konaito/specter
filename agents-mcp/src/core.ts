@@ -206,13 +206,22 @@ export function createCore(w: World) {
     const rec = store.update((reg) => {
       let r = reg.agents[own.sessionId];
       if (!r) {
-        // MCP から起動されていない＝人が開いたセッション。ツリーの根として登録する。
+        // MCP から起動されていないセッション。
+        // 自分のペインに閉じていない別の記録があれば、そのペインのエージェントの fork か、そのペインで人が開き直したセッション（I4）。
+        // 深さの上限をすり抜けないように、そのエージェントと同じ親・同じ深さに登録する（記録が複数あれば、いちばん深いもの）。
+        // 無ければ、人が開いたセッションとしてツリーの根にする。
+        const owner = Object.values(reg.agents)
+          .filter((x) => x.terminalId === termId && x.closedAt === undefined && x.sessionId !== own.sessionId)
+          .sort((a, b) => b.depth - a.depth)[0];
+        const parent = owner?.parent ? reg.agents[owner.parent] : undefined;
         r = {
-          sessionId: own.sessionId, name: own.name ?? "root", parent: null, children: [],
-          depth: 0, terminalId: termId, tty, title: "（人が開いたセッション）", task: "",
+          sessionId: own.sessionId, name: own.name ?? (owner ? `${owner.name}.fork` : "root"), parent: parent ? parent.sessionId : null, children: [],
+          depth: parent ? parent.depth + 1 : 0, terminalId: termId, tty,
+          title: owner ? `（${owner.name} のペインで始まったセッション）` : "（人が開いたセッション）", task: "",
           cwd: own.cwd, permissionMode, host: own.host, createdAt: new Date(w.now()).toISOString(),
         };
         reg.agents[r.sessionId] = r;
+        parent?.children.push(r.sessionId);
       }
       // 名前は /rename で変わりうるので、今の名前に合わせる
       if (own.name) r.name = own.name;
