@@ -27,6 +27,8 @@ const tellSpecter = (bundleId: string) => `tell application id "${bundleId}"`;
 // 起動の確認と一覧を1回の osascript で行う。プロパティは「every terminal」へ一括で聞く
 // （1枚ずつ聞くとペインの数×3回の Apple event になり、26枚で約1.3秒かかっていた）。
 // 3つのリストは別々の Apple event なので、その間にペインが増減すると長さがずれる。そのときは MISMATCH を返し、呼び出し側が取り直す。
+// 1枚閉じて1枚開くと長さは合ったまま id と tty の組がずれるので、最後に id をもう一度聞いて5つ目に付け、
+// 最初の id と食い違えば parseTerminals が MISMATCH にする。ペインの id は surface ごとの UUID なので、開いたペインは必ず新しい id になる。
 // 区切りは制御文字にする（ペインの名前にはカンマや改行が入りうる）。項目の間は US（31）、リストの間は RS（30）。
 export function terminalsScript(bundleId = BUNDLE_ID): string {
   return `set US to character id 31
@@ -36,17 +38,20 @@ ${tellSpecter(bundleId)}
   set ids to id of every terminal
   set ttys to tty of every terminal
   set nms to name of every terminal
+  set ids2 to id of every terminal
 end tell
 if ((count of ids) is not (count of ttys)) or ((count of ids) is not (count of nms)) then return "MISMATCH"
 set AppleScript's text item delimiters to US
-return ((count of ids) as text) & RS & (ids as text) & RS & (ttys as text) & RS & (nms as text)`;
+return ((count of ids) as text) & RS & (ids as text) & RS & (ttys as text) & RS & (nms as text) & RS & (ids2 as text)`;
 }
 
 export function parseTerminals(out: string): Term[] | "MISMATCH" {
   if (out === "MISMATCH") return "MISMATCH";
-  const [n, ids = "", ttys = "", names = ""] = out.split("\u001e");
+  const [n, ids = "", ttys = "", names = "", ids2] = out.split("\u001e");
   const count = Number(n);
   if (!Number.isInteger(count)) throw new Error(`Specter のペインの一覧が読めない: ${out.slice(0, 200)}`);
+  // 最後に聞き直した id が無いか、最初の id と違えば、聞いている間にペインが入れ替わった
+  if (ids2 !== ids) return "MISMATCH";
   if (count === 0) return [];
   const idL = ids.split("\u001f"), ttyL = ttys.split("\u001f"), nmL = names.split("\u001f");
   if (idL.length !== count || ttyL.length !== count || nmL.length !== count) return "MISMATCH";

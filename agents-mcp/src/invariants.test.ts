@@ -287,12 +287,40 @@ test("I8: 落ちたと判定してから奪うまでに、別の待ち手が奪�
   expect(existsSync(lock)).toBe(false);
 });
 
-test.failing("I9 の反例: 一覧の3つの Apple event の間にペインが1枚閉じて1枚開くと、数は合ったまま id と tty の組がずれる", () => {
-  // ids を聞いた後に B が閉じて C が開き、ttys と names はその後に聞いた
-  const out = ["2", ["A", "B"].join("\u001f"), ["/dev/ttys001", "/dev/ttys003"].join("\u001f"), ["a", "c"].join("\u001f")].join("\u001e");
-  const got = parseTerminals(out);
-  // B の tty は /dev/ttys002 だった。食い違いは MISMATCH として取り直させるべき
-  expect(got === "MISMATCH" || (got as any[]).find((t) => t.id === "B")?.tty === "/dev/ttys002").toBe(true);
+// 一覧の AppleScript を模す。4つの Apple event（ids、ttys、names、ids2）が、それぞれ states[0..3] の時点のペインを読む
+const listing = (states: { id: string; tty: string; title: string }[][]): string => {
+  const [a, b, c, d] = states;
+  if (a.length !== b.length || a.length !== c.length) return "MISMATCH";
+  return [String(a.length), a.map((t) => t.id).join("\u001f"), b.map((t) => t.tty).join("\u001f"), c.map((t) => t.title).join("\u001f"), d.map((t) => t.id).join("\u001f")].join("\u001e");
+};
+
+test("I9: 一覧の Apple event の間にペインが1枚閉じて1枚開くと、最後に聞き直した id が食い違い、MISMATCH になる", () => {
+  // 41f94eea0 のときの反例: ids を聞いた後に B が閉じて C が開き、ttys と names はその後に聞いた
+  const before = [{ id: "A", tty: "/dev/ttys001", title: "a" }, { id: "B", tty: "/dev/ttys002", title: "b" }];
+  const after = [{ id: "A", tty: "/dev/ttys001", title: "a" }, { id: "C", tty: "/dev/ttys003", title: "c" }];
+  expect(parseTerminals(listing([before, after, after, after]))).toBe("MISMATCH");
+});
+
+test("I9: Apple event の間にペインがどう開閉しても、読み取りは MISMATCH か、どこかの時点の正しい組（乱数 1000 件）", () => {
+  let uid = 0;
+  const pane = () => { const n = ++uid; return { id: `P${n}`, tty: `/dev/ttys${String(n % 7).padStart(3, "0")}`, title: `p${n}` }; };
+  // 1歩: 1枚閉じる（何番目か）か、1枚開く（どこに入るか）か、何もしない
+  const step = fc.oneof(fc.record({ k: fc.constant("close" as const), i: fc.nat() }), fc.record({ k: fc.constant("open" as const), i: fc.nat() }), fc.constant({ k: "none" as const, i: 0 }));
+  fc.assert(fc.property(fc.nat(4), fc.array(fc.array(step, { maxLength: 3 }), { minLength: 3, maxLength: 3 }), (n0, gaps) => {
+    uid = 0;
+    let cur = Array.from({ length: n0 }, pane);
+    const states = [cur];
+    for (const g of gaps) {
+      cur = [...cur];
+      for (const s of g) {
+        if (s.k === "close" && cur.length) cur.splice(s.i % cur.length, 1);
+        if (s.k === "open") cur.splice(s.i % (cur.length + 1), 0, pane());
+      }
+      states.push(cur);
+    }
+    const got = parseTerminals(listing(states));
+    if (got !== "MISMATCH") expect(states.some((st) => JSON.stringify(st) === JSON.stringify(got))).toBe(true);
+  }), { numRuns: 1000 });
 });
 
 test("I10: 深さの上限の既定は、CLAUDE.md の「孫（深さ2）まで」に合う", () => {
@@ -303,7 +331,7 @@ test("I10: 深さの上限の既定は、CLAUDE.md の「孫（深さ2）まで�
 
 const US = "\u001f", RS = "\u001e";
 const fmt = (ts: { id: string; tty: string; title: string }[]) =>
-  [String(ts.length), ts.map((t) => t.id).join(US), ts.map((t) => t.tty).join(US), ts.map((t) => t.title).join(US)].join(RS);
+  [String(ts.length), ts.map((t) => t.id).join(US), ts.map((t) => t.tty).join(US), ts.map((t) => t.title).join(US), ts.map((t) => t.id).join(US)].join(RS);
 // 名前は US と RS を含まないと仮定する（Specter が名前の制御文字を落とすかは確かめていない）
 const title = fc.string({ unit: "binary", maxLength: 30 }).filter((s) => !s.includes(US) && !s.includes(RS));
 const termsArb = fc.array(fc.record({ id: fc.uuid(), tty: fc.integer({ min: 0, max: 999 }).map((n) => `/dev/ttys${String(n).padStart(3, "0")}`), title }), { maxLength: 30 });

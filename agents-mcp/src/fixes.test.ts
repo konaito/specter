@@ -136,5 +136,6 @@ test.skipIf(process.env.SPECTER_LIVE !== "1")("931f7e5（本物）: Specter の�
   const parts = out.split("\u001e");
   const ttys = parts[2].split("\u001f");
   expect(Number(parts[0])).toBe(ttys.length);
+  expect(parts[4]).toBe(parts[1]); // 最後に聞き直した id が最初の id と同じ
   for (const t of ttys) expect(t).toMatch(/^\/dev\/ttys\d+$/);
 });
