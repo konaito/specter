@@ -4,7 +4,7 @@
 // - 反例: いまのコードで成り立たないものは test.failing で残す（直したら failing を外す）
 import { expect, test } from "bun:test";
 import fc from "fast-check";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createCore, isLive, liveness, type Core, type World } from "./core.ts";
 import { registryStore, LOCK_WAIT_MS, type Registry } from "./registry.ts";
@@ -228,11 +228,63 @@ test.failing("I7 の反例: close_child はレジストリのロックを持っ�
   expect(held).toBeLessThanOrEqual(LOCK_WAIT_MS);
 });
 
-test.failing("I8 の反例: ロックを持ったまま MCP が落ちると agents.lock が残り、それ以降の書き込みが全部失敗する", () => {
+test("I8: ロックを持ったまま MCP が落ちると agents.lock が残るが、古くなれば次の書き込みが消して取り直す", () => {
   const f = fakeWorld();
-  mkdirSync(join(f.stateDir, "agents.lock")); // 落ちたプロセスが残したロック
+  mkdirSync(join(f.stateDir, "agents.lock")); // 落ちたプロセスが残したロック（持ち主のファイルが無い前の版の形）
   const store = registryStore(f.stateDir, (ms) => Bun.sleepSync(ms), 200);
   expect(() => store.update(() => 1)).not.toThrow();
+  expect(existsSync(join(f.stateDir, "agents.lock"))).toBe(false);
+});
+
+// 終わったプロセスの pid（いま生きていないことが分かっている）
+const deadPid = () => { const p = Bun.spawnSync(["/usr/bin/true"]); return p.pid; };
+
+test("I8: 持ち主のプロセスが終わったロックは、待たずに奪う", () => {
+  const f = fakeWorld();
+  const lock = join(f.stateDir, "agents.lock");
+  mkdirSync(lock);
+  writeFileSync(join(lock, `owner-${deadPid()}-x`), "");
+  const store = registryStore(f.stateDir, (ms) => Bun.sleepSync(ms), 5000);
+  const t0 = Date.now();
+  expect(store.update(() => 1)).toBe(1);
+  expect(Date.now() - t0).toBeLessThan(1000);
+  expect(existsSync(lock)).toBe(false);
+});
+
+test("I8: 生きている持ち主のロックは奪わず、期限で諦める", () => {
+  const f = fakeWorld();
+  const lock = join(f.stateDir, "agents.lock");
+  mkdirSync(lock);
+  writeFileSync(join(lock, `owner-${process.pid}-other`), "");
+  const store = registryStore(f.stateDir, (ms) => Bun.sleepSync(ms), 200);
+  expect(() => store.update(() => 1)).toThrow(/ロックが取れない/);
+  expect(readdirSync(lock)).toEqual([`owner-${process.pid}-other`]);
+});
+
+test("I8: 落ちたと判定してから奪うまでに、別の待ち手が奪って持っていたら、そのロックは外さない", () => {
+  const f = fakeWorld();
+  const lock = join(f.stateDir, "agents.lock");
+  mkdirSync(lock);
+  writeFileSync(join(lock, `owner-${deadPid()}-x`), "");
+  const b = registryStore(f.stateDir, (ms) => Bun.sleepSync(ms), 300);
+  let inB = false, aThrew = false;
+  // A が「落ちた」と判定した直後に、B が先に奪って書き込み中になる
+  const a = registryStore(f.stateDir, (ms) => Bun.sleepSync(ms), 300, {
+    beforeSteal: () => {
+      if (inB) return;
+      inB = true;
+      b.update((reg) => {
+        reg.agents.b = { name: "b" } as any;
+        // B が持っている間に A は奪えず、期限で諦める
+        try { a.update(() => 0); } catch { aThrew = true; }
+        expect(readdirSync(lock).filter((n) => n.startsWith(`owner-${process.pid}-`)).length).toBe(1);
+      });
+    },
+  });
+  // A の1回目の rename は ENOENT（B が先に奪った）。B が放した後で A は普通に取れる
+  expect(a.update((reg) => Object.keys(reg.agents))).toEqual(["b"]);
+  expect(aThrew).toBe(true);
+  expect(existsSync(lock)).toBe(false);
 });
 
 test.failing("I9 の反例: 一覧の3つの Apple event の間にペインが1枚閉じて1枚開くと、数は合ったまま id と tty の組がずれる", () => {

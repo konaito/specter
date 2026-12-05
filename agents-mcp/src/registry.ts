@@ -1,5 +1,6 @@
 // ~/.specter/agents.json（親子ツリーの記録）を読み書きする。書くときは mkdir のロックで排他する。
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmdirSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, rmdirSync, statSync, unlinkSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { HostKind } from "./host.ts";
 
@@ -25,7 +26,19 @@ export type SelfStatus = NonNullable<AgentRecord["selfStatus"]>;
 
 export const LOCK_WAIT_MS = 10000;
 
-export function registryStore(stateDir: string, sleep: (ms: number) => void, lockWaitMs = LOCK_WAIT_MS) {
+// ロックの持ち主は agents.lock/owner-<pid>-<token> というファイル名で表す。
+// 落ちたプロセスのロックを奪うときは、持ち主のファイルを自分の名前に rename する。rename は1人しか勝てず、
+// 判定してから rename するまでに別の待ち手が奪っていれば ENOENT になるので、生きている持ち主のロックは外さない。
+const OWNER_RE = /^owner-(\d+)-/;
+
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
+export type LockHooks = { beforeSteal?: () => void };
+
+export function registryStore(stateDir: string, sleep: (ms: number) => void, lockWaitMs = LOCK_WAIT_MS, hooks: LockHooks = {}) {
   const file = join(stateDir, "agents.json");
   const lockDir = join(stateDir, "agents.lock");
   // set_status の状態はエージェントごとの小さなファイルに書く（agents.json は数 MB あり、書き直すと数十 ms かかる）。
@@ -50,6 +63,36 @@ export function registryStore(stateDir: string, sleep: (ms: number) => void, loc
   const goneFile = join(stateDir, "gone-terminals");
   let gone: Set<string> | null = null;
   const goneSet = () => (gone ??= new Set(existsSync(goneFile) ? readFileSync(goneFile, "utf8").split("\n").filter(Boolean) : []));
+
+  const owners = (): string[] => { try { return readdirSync(lockDir).filter((n) => OWNER_RE.test(n)); } catch { return []; } };
+
+  // ロックのディレクトリを作り、持ち主のファイルを書けたら取れた
+  const tryLock = (me: string): boolean => {
+    try { mkdirSync(lockDir); } catch { return false; }
+    try { writeFileSync(join(lockDir, me), "", { flag: "wx" }); return true; }
+    catch { try { rmdirSync(lockDir); } catch {} return false; }
+  };
+
+  // 持ち主のプロセスが終わっていれば、持ち主のファイルを自分の名前に rename して奪う。
+  // 持ち主のファイルが無いロック（前の版の MCP が作ったもの、作った直後に落ちたもの）は、lockWaitMs より古ければ消す。
+  // stolen: 奪えた。retry: 消せたか、もう無いか、奪い合いで持ち主が替わった（もう一度 mkdir から競う）。wait: 持ち主が生きている。
+  const stealIfStale = (me: string): "stolen" | "retry" | "wait" => {
+    const os = owners();
+    if (os.length === 0) {
+      let age = 0;
+      try { age = Date.now() - statSync(lockDir).mtimeMs; } catch { return "retry"; } // もう無い
+      if (age <= lockWaitMs) return "wait";
+      hooks.beforeSteal?.();
+      try { rmdirSync(lockDir); return "retry"; } catch { return "wait"; } // 空のときだけ消える
+    }
+    for (const o of os) {
+      const pid = Number(OWNER_RE.exec(o)![1]);
+      if (processAlive(pid)) return "wait";
+      hooks.beforeSteal?.();
+      try { renameSync(join(lockDir, o), join(lockDir, me)); return "stolen"; } catch { return "retry"; }
+    }
+    return "wait";
+  };
 
   return {
     file, lockDir, statusDir,
@@ -87,13 +130,18 @@ export function registryStore(stateDir: string, sleep: (ms: number) => void, loc
     },
     update<T>(fn: (reg: Registry) => T): T {
       mkdirSync(stateDir, { recursive: true });
+      const me = `owner-${process.pid}-${randomUUID()}`;
+      const mine = join(lockDir, me);
       const deadline = Date.now() + lockWaitMs;
       for (;;) {
-        try { mkdirSync(lockDir); break; }
-        catch {
-          if (Date.now() > deadline) throw new Error(`${lockDir} のロックが取れない（残っていれば消して）`);
-          sleep(50);
-        }
+        if (tryLock(me)) break;
+        // 期限で諦める前に、持ち主が落ちていないかを見る
+        const st = stealIfStale(me);
+        if (st === "stolen") break;
+        // 消せた、または奪い合いで持ち主が替わったときは、待たずに mkdir から取り直す
+        if (st === "retry") continue;
+        if (Date.now() > deadline) throw new Error(`${lockDir} のロックが取れない（${lockWaitMs / 1000}秒待った。持ち主: ${owners().join(", ") || "不明"}）`);
+        sleep(50);
       }
       try {
         const reg = parse();
@@ -105,7 +153,10 @@ export function registryStore(stateDir: string, sleep: (ms: number) => void, loc
         cache = k ? { key: k, reg } : null;
         return result;
       } finally {
-        try { rmdirSync(lockDir); } catch {}
+        // 自分の持ち主のファイルを消せたときだけ、ディレクトリを消す（奪われていたら相手のロックを残す）
+        let ok = false;
+        try { unlinkSync(mine); ok = true; } catch {}
+        if (ok) try { rmdirSync(lockDir); } catch {}
       }
     },
   };
