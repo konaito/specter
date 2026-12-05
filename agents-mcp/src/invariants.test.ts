@@ -149,17 +149,33 @@ test("I1〜I5: 長さ3までの操作の列を全部流す（上限 深さ2・�
 
 // ---------- 反例（いまのコードで成り立たない） ----------
 
-test.failing("I5 の反例: 子の上限は spawn のときにしか見ないので、終わった子を claude -r で起こすと上限を超える", () => {
+test("I5: claude が終わってペインが残っている子も上限に数えるので、claude -r で起こしても上限を超えない", () => {
   const s = sim({ maxChildren: 1 });
   const steps: Op[] = [
     { k: "spawn", a: 0 }, // 子 A
     { k: "exit", a: 1 }, // A の claude が終わる（ペインはシェルに戻る）
     { k: "wait", ms: 31000 }, // A は starting から exited になる
-    { k: "spawn", a: 0 }, // A は動いていないので、子 B を作れる
+    { k: "spawn", a: 0 }, // 直す前は、A が動いていないので子 B を作れた。いまは A のペインが残っているので断る
     { k: "resume", a: 1 }, // 人が A のペインで claude -r する
   ];
   for (const op of steps) s.apply(op);
   checkChildLimit(s);
+  expect(s.agents().length).toBe(2); // B は作られていない
+});
+
+test("I5: 終わった子を close_child で閉じれば、枠が空いて次の子を作れる。whoami の「あと作れる子」も同じ数え方", () => {
+  const s = sim({ maxChildren: 1 });
+  s.apply({ k: "spawn", a: 0 });
+  s.apply({ k: "exit", a: 1 });
+  s.apply({ k: "wait", ms: 31000 });
+  const root = s.agents()[0];
+  const core = createCore(s.f.worldAs(s.f.sessions.get(root.sessionId)!));
+  const kid = s.agents()[1];
+  expect(core.whoami()).toContain(`あと作れる子: 0人（claude が終わってペインが残っている子 ${kid.name} も数えている`);
+  expect(() => core.spawnChild(core.resolveSelf(), { title: "t", task: "x" })).toThrow(new RegExp(`上限.*${kid.name.replace(/\./g, "\\.")}`));
+  core.closeChild({ name: kid.name });
+  expect(core.whoami()).toContain("あと作れる子: 1人");
+  expect(core.spawnChild(core.resolveSelf(), { title: "t", task: "x" }).rec.depth).toBe(1);
 });
 
 test("I6: 名前が /rename や同じ名前の根で重なっても、親は自分の子を close_child できる", () => {

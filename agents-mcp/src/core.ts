@@ -248,6 +248,25 @@ export function createCore(w: World) {
   };
   const lv = (r: AgentRecord, sessions: Map<string, SessionInfo>, terms: () => Term[]) => liveness(r, sessions, paneAlive(terms), w.now());
 
+  // 子の数の上限に数える子（I5）。動いている子に加え、claude が終わってもペインが残っていて close_child していない子も数える。
+  // そのペインで人が claude -r すると動いている子に戻るので、spawn のときに空きとみなすと、起こしたときに上限を超える。
+  // 同じペインに記録が2つあれば（fork、I4）、ペインの数で数える。
+  function slotKids(me: AgentRecord, reg: Registry, sessions: Map<string, SessionInfo>, terms: () => Term[]): { kids: AgentRecord[]; idle: AgentRecord[] } {
+    const kids: AgentRecord[] = [], idle: AgentRecord[] = [];
+    const panes = new Set<string>();
+    for (const id of me.children) {
+      const c = reg.agents[id];
+      if (!c) continue;
+      const st = lv(c, sessions, terms).state;
+      if (!(isLive(st) || (st === "exited" && c.closedAt === undefined))) continue;
+      if (panes.has(c.terminalId)) continue;
+      panes.add(c.terminalId);
+      kids.push(c);
+      if (!isLive(st)) idle.push(c);
+    }
+    return { kids, idle };
+  }
+
   function whoami(): string {
     const self = resolveSelf();
     const reg = store.load();
@@ -259,7 +278,8 @@ export function createCore(w: World) {
     const kidLines = kids.map((k, i) => { const st = store.statusOf(k); return `  - ${k.name} [${states[i]}]「${k.title}」${st ? ` 〔${st.state}: ${st.note}〕` : ""}`; });
     const liveKids = kids.filter((_, i) => isLive(states[i]));
     const live = liveKids.length;
-    const canSpawn = me.depth + 1 > MAX_DEPTH ? 0 : Math.max(0, MAX_CHILDREN - live);
+    const slots = slotKids(me, reg, sessions, self.terms);
+    const canSpawn = me.depth + 1 > MAX_DEPTH ? 0 : Math.max(0, MAX_CHILDREN - slots.kids.length);
     const myStatus = store.statusOf(me);
     const siblings = parent ? parent.children.filter((id) => id !== me.sessionId).map((id) => reg.agents[id]?.name).filter(Boolean) : [];
     return [
@@ -277,7 +297,7 @@ export function createCore(w: World) {
       `権限モード（子に引き継ぐ既定値）: ${me.permissionMode}`,
       `子（${kids.length}人、動いているのは${live}人）:`,
       ...(kidLines.length ? kidLines : ["  なし"]),
-      `あと作れる子: ${canSpawn}人${me.depth + 1 > MAX_DEPTH ? "（深さの上限なので作れない）" : ""}`,
+      `あと作れる子: ${canSpawn}人${me.depth + 1 > MAX_DEPTH ? "（深さの上限なので作れない）" : slots.idle.length ? `（claude が終わってペインが残っている子 ${slots.idle.map((c) => c.name).join(", ")} も数えている。close_child で閉じると空く）` : ""}`,
       `次に子を作ると: ${live === 0 ? "自分のペインの下に分割" : `直前の子 ${liveKids.at(-1)?.name} の右に分割`}`,
     ].filter(Boolean).join("\n");
   }
@@ -295,8 +315,10 @@ export function createCore(w: World) {
     const liveKids = me.children
       .map((id) => reg0.agents[id])
       .filter((c): c is AgentRecord => !!c && isLive(lv(c, sessions, self.terms).state));
-    if (liveKids.length >= MAX_CHILDREN) {
-      throw new Error(`同時に動かせる子の上限（${MAX_CHILDREN}）に達している。終わった子を close_child で閉じてから作って`);
+    const slots = slotKids(me, reg0, sessions, self.terms);
+    if (slots.kids.length >= MAX_CHILDREN) {
+      const idle = slots.idle.length ? `claude が終わってペインが残っている子（${slots.idle.map((c) => c.name).join(", ")}）も、claude -r で戻りうるので数えている。` : "";
+      throw new Error(`同時に動かせる子の上限（${MAX_CHILDREN}）に達している。${idle}終わった子を close_child で閉じてから作って`);
     }
 
     // 配置の規則: 最初の子は自分の下、2人目以降は直前の子の右
