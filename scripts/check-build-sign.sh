@@ -51,7 +51,13 @@ exec /usr/bin/codesign "$@"') || exit 2
 NO_OU=$(make_fake codesign '#!/bin/sh
 for a in "$@"; do [ "$a" = "-d" ] && { echo "designated => identifier \"x\" and anchor apple generic"; exit 0; }; done
 exec /usr/bin/codesign "$@"') || exit 2
-trap 'rm -rf "$NO_ID" "$CDHASH" "$NO_OU"' EXIT
+# 同じ証明書が2つのキーチェーンにあると、find-identity が同じ行を2回出すことがある
+DEVID_REAL=$(security find-identity -v -p codesigning | grep -m1 '"Developer ID Application: ' || true)
+DUP=$(make_fake security "#!/bin/sh
+echo '$DEVID_REAL'
+echo '$DEVID_REAL'
+echo '     2 valid identities found'") || exit 2
+trap 'rm -rf "$NO_ID" "$CDHASH" "$NO_OU" "$DUP"' EXIT
 
 run_case "存在しない identity を指定" fail "" SPECTER_SIGN_IDENTITY=NoSuchIdentity
 run_case "名前の一部だけを指定（部分一致で通さない）" fail "" SPECTER_SIGN_IDENTITY=KOUTA
@@ -59,6 +65,7 @@ run_case "Developer ID が1つも無い（偽の security）" fail "$NO_ID"
 run_case "署名後の requirement が cdhash（偽の codesign -d）" fail "$CDHASH"
 run_case "署名後の requirement に subject.OU が無い（偽の codesign -d）" fail "$NO_OU"
 run_case "既定（キーチェーンの Developer ID）" ok ""
+run_case "同じ Developer ID が2行出る（偽の security）" ok "$DUP"
 DEVID_LINE=$(security find-identity -v -p codesigning | grep -m1 '"Developer ID Application: ' || true)
 if [ -n "$DEVID_LINE" ]; then
   DEVID_SHA=$(printf '%s\n' "$DEVID_LINE" | awk '{print $2}')

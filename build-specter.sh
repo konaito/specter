@@ -32,10 +32,11 @@ sign_fail() {
   exit 1
 }
 
-# find-identity の行（ 2) <SHA-1> "名前"）を「SHA-1<TAB>名前」にする
+# find-identity の行（ 2) <SHA-1> "名前"）を「SHA-1<TAB>名前」にする。
+# 同じ証明書が複数のキーチェーンにあると同じ行が出るので、重なりを除く
 list_identities() {
   security find-identity -v -p codesigning 2>/dev/null |
-    sed -nE 's/^ *[0-9]+\) ([0-9A-Fa-f]{40}) "(.*)"$/\1	\2/p' || true
+    sed -nE 's/^ *[0-9]+\) ([0-9A-Fa-f]{40}) "(.*)"$/\1	\2/p' | sort -u || true
 }
 
 SIGN_ID=""     # codesign に渡す値（SHA-1 か "-"）
