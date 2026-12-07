@@ -94,9 +94,24 @@ export function safeName(s: string): string {
   return s.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "child";
 }
 
+// sessionId の先頭8桁。名前が重なったときに、どのセッションかを人とエージェントが見分けるのに使う
+export function sid8(sessionId: string): string {
+  return sessionId.slice(0, 8);
+}
+
+// 同じ名前で動いている別のセッション。人が開いたセッションの名前は Claude Code が「ディレクトリ名-16進2桁」で付けるので、
+// 同じディレクトリで開くと重なる（2026-12-07、~/Documents/meta の2つが meta-82 になった）。
+// 記録の closedAt は根には付かないので、終わった根と重ならないように、動いているセッションだけを見る。
+export function sameNameSessions(name: string, sessionId: string, sessions: Map<string, SessionInfo>): SessionInfo[] {
+  return [...sessions.values()].filter((s) => s.name === name && s.sessionId !== sessionId);
+}
+
 // 子の名前。指定が無ければ「親の名前.番号」。使われていれば -2, -3 … を付ける。
-export function childName(requested: string | undefined, parent: AgentRecord, taken: Set<string>): string {
-  let name = requested ? safeName(requested) : `${safeName(parent.name)}.${parent.children.length + 1}`;
+// 親の名前が別の動いているセッションと重なっているとき（parentClash）は、「親の名前-親の sessionId の先頭8桁.番号」にする。
+// -2 では、重なった2つの親のどちらの子かが名前から分からないため。
+export function childName(requested: string | undefined, parent: AgentRecord, taken: Set<string>, parentClash = false): string {
+  const base = parentClash ? `${safeName(parent.name)}-${sid8(parent.sessionId)}` : safeName(parent.name);
+  let name = requested ? safeName(requested) : `${base}.${parent.children.length + 1}`;
   if (taken.has(name)) { let i = 2; while (taken.has(`${name}-${i}`)) i++; name = `${name}-${i}`; }
   return name;
 }
@@ -111,10 +126,13 @@ function ago(ms: number | undefined, now: number): string {
 
 export function childSystemPrompt(p: {
   name: string; parentName: string; parentHost: HostKind; lineagePath: string; depth: number; maxDepth: number; title: string; cwd: string;
+  parentSessionId?: string;
 }): string {
+  // 親の名前は重なりうるので、親の sessionId の先頭8桁を添える（from 行の8文字と同じ）
+  const sid = p.parentSessionId ? `sessionId ${sid8(p.parentSessionId)}…、` : "";
   const parentLine = p.parentHost === "grok"
     ? `- 親: ${p.parentName}（Grok。SendMessage では届かない）`
-    : `- 親: ${p.parentName}（SendMessage の宛先）`;
+    : `- 親: ${p.parentName}（${sid}SendMessage の宛先）`;
   const reportLine = p.parentHost === "grok"
     ? `- 終わったとき、詰まったとき、判断が要るときは、最後の返答の1行目に結論を書く。親は Grok なので SendMessage は使わない。`
     : `- 終わったとき、詰まったとき、判断が要るときは、SendMessage で親「${p.parentName}」に報告する。1行目に結論を書く。親は会話の記録も読めるが、報告がなければ終わったと分からない。`;
@@ -291,14 +309,18 @@ export function createCore(w: World) {
     const canSpawn = me.depth + 1 > MAX_DEPTH ? 0 : Math.max(0, MAX_CHILDREN - slots.kids.length);
     const myStatus = store.statusOf(me);
     const siblings = parent ? parent.children.filter((id) => id !== me.sessionId).map((id) => reg.agents[id]?.name).filter(Boolean) : [];
+    const clash = sameNameSessions(me.name, me.sessionId, sessions);
     return [
       self.session.host === "grok"
         ? `名前: ${me.name}（ホスト: grok。子の報告は inspect_agent で読む）`
         : `名前: ${me.name}（SendMessage の宛先）`,
+      clash.length
+        ? `注意: 同じ名前「${me.name}」のセッションがほかにも動いている（${clash.map((s) => `sessionId ${sid8(s.sessionId)}…`).join(", ")}）。自分の sessionId: ${sid8(me.sessionId)}…。名前だけでは宛先を見分けられないので、子の名前と依頼文には自分の sessionId の先頭8桁を入れる`
+        : "",
       `役割: ${me.parent ? "子エージェント" : "根（人が開いたセッション）"}`,
       `系譜: ${lineage(reg, me).map((x) => x.name).join(" › ")}`,
       `深さ: ${me.depth} / 上限 ${MAX_DEPTH}`,
-      `親: ${parent ? `${parent.name}（報告先）` : "なし（人が親）"}`,
+      `親: ${parent ? `${parent.name}（sessionId ${sid8(parent.sessionId)}…、報告先）` : "なし（人が親）"}`,
       siblings.length ? `兄弟: ${siblings.join(", ")}` : "兄弟: なし",
       `任された仕事: ${me.title || "-"}`,
       me.task ? `依頼文:\n${me.task}` : "",
@@ -343,11 +365,12 @@ export function createCore(w: World) {
     // ロックの外で空きを見ると、別の親が同じ名前で同時に spawn したときに両方が同じ名前になる。
     // 予約した記録は terminalId が空なので、ペインを割るまでは closed に見える。
     const liveNames = [...sessions.values()].map((s) => s.name ?? "");
+    const parentClash = sameNameSessions(me.name, me.sessionId, sessions).length > 0;
     const rec = store.update((reg) => {
       const parent = reg.agents[me.sessionId];
       const taken = new Set<string>([...Object.values(reg.agents).map((x) => x.name), ...liveNames]);
       const r: AgentRecord = {
-        sessionId, name: childName(a.name, parent, taken), parent: me.sessionId, children: [], depth: me.depth + 1, terminalId: "", tty: "",
+        sessionId, name: childName(a.name, parent, taken, parentClash), parent: me.sessionId, children: [], depth: me.depth + 1, terminalId: "", tty: "",
         title: a.title, task: a.task, cwd, permissionMode: mode, host: "claude", createdAt: new Date(w.now()).toISOString(),
       };
       reg.agents[sessionId] = r;
@@ -362,7 +385,7 @@ export function createCore(w: World) {
     const sysFile = join(runDir, "system.md");
     const promptFile = join(runDir, "prompt.md");
     writeFileSync(sysFile, childSystemPrompt({
-      name, parentName: me.name, parentHost: hostOf(me), lineagePath: [...lin, name].join(" › "), depth: me.depth + 1, maxDepth: MAX_DEPTH, title: a.title, cwd,
+      name, parentName: me.name, parentSessionId: me.sessionId, parentHost: hostOf(me), lineagePath: [...lin, name].join(" › "), depth: me.depth + 1, maxDepth: MAX_DEPTH, title: a.title, cwd,
     }));
     writeFileSync(promptFile, childPrompt(a.task, me, w.nodeName()));
 

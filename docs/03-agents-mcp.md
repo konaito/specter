@@ -32,12 +32,15 @@ agents-mcp/src/invariants.test.ts で検査している不変条件のうち、I
 | I7 | close_child は、確かめと相手の決定を読むだけで行い、kill とペインを閉じる操作をロックの外で行い、最後に closedAt だけをロックの中で書く。SIGTERM を全員に送ってから、まとめて3秒まで待つ | ロックを持ったまま1体3秒ずつ待つと、4体で12秒になり、ほかのエージェントのロック待ち（10秒）を超えた |
 | I8 | ロックの持ち主を `agents.lock/owner-<pid>-<token>` のファイル名で表す。持ち主のプロセスが終わっていれば、そのファイルを自分の名前に rename して奪う。持ち主のファイルが無いロックは、10秒より古ければ rmdir する | MCP がロックを持ったまま落ちると agents.lock が残り、それ以降の書き込みが全部失敗した。rename は1人しか勝てないので、生きている持ち主のロックは外さない |
 | I9 | ペイン一覧の AppleScript は、最後に id をもう一度聞いて5つ目の項目に付ける。最初の id と違えば MISMATCH として取り直す | id、tty、名前は別々の Apple event で聞くので、その間に1枚閉じて1枚開くと、数は合ったまま id と tty の組がずれた |
+| 名前の重なり | 同じ名前で別のセッションが動いていれば、whoami に「注意: 同じ名前…」の行と自分の sessionId の先頭8桁を出す。その親が既定の名前で子を作ると、子の名前を「親の名前-親の sessionId の先頭8桁.番号」にする。子の依頼文と whoami の親の行には、いつも親の sessionId の先頭8桁を添える | 人が開いたセッションの名前は Claude Code が「ディレクトリ名-16進2桁」で付けるので、同じディレクトリで開くと重なる。2026-12-07、~/Documents/meta の2つのセッションがどちらも meta-82 になり、片方の子が別の meta-82 に報告を送った。根の記録には closedAt が付かないので、重なりは動いているセッションだけで見る。テストは agents-mcp/src/root-name.test.ts |
 
 この決まりで防げないことが残っている。
 
 - 閉じたペインの子を、人が別のペインで `claude -r` すると、子の数の上限を超える。偽の World はこの操作を模していない
 - fork は人の操作なので、同じペインで動くセッションの数は増えうる。子の数はペインの数で数える
 - 一覧を聞いている間にペインを閉じ、undo で同じ surface を戻すと、id の聞き直しでは食い違いを見つけられない
+- 名前が重なっているとき、SendMessage の宛先は名前だけでは決まらない。sessionId の先頭8桁は ListAgents の `[ref]` とは別の値なので、子は依頼文の8桁だけでは正しい親を選べない
+- 親が重なる前に作った子は、今までどおり「親の名前.番号」のまま
 - 前の版の MCP が持つロックには持ち主のファイルが無い。前の版が10秒より長く持つと、新しい版が奪い、書き込みが重なることがある。前の版の MCP は、Claude を起動し直すと入れ替わる
 
 ## from 行
@@ -114,7 +117,7 @@ claude mcp add --scope user -e SPECTER_AGENTS_MAX_CHILDREN=3 specter-agents -- \
 | 子に引き継がない環境変数 | `SCRUB_ENV` |
 | 子の権限モードの決め方 | Claude の親は `claudePermissionMode()`。起動引数、`~/.claude/settings.json` の `defaultMode` の順に見る。Grok の親は `grokPermissionMode()`。`--permission-mode` が無ければ `bypassPermissions` |
 | 配置の規則 | `spawnChild()` の `anchor` と `direction` |
-| 子の名前の付け方 | `spawnChild()` の `name`。省くと「親の名前.番号」 |
+| 子の名前の付け方 | `spawnChild()` の `name`。省くと「親の名前.番号」。親の名前が動いている別のセッションと重なれば「親の名前-親の sessionId の先頭8桁.番号」（`childName()`） |
 
 子の権限モードは、既定で親から引き継ぐ。親と子でモードが違うと、SendMessage が受け取る側の人の承認待ちで止まることがあるため。ただし、親が実行中に Shift+Tab でモードを変えても、MCP はその変更を知らない。
 
