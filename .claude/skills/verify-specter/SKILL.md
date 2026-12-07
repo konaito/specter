@@ -31,7 +31,7 @@ Specter の独自部分（`git log --author=konaito` の差分）を確かめる
 |---|---|---|
 | doctor | scripts/doctor.sh | bun・xcrun・lockf・patch がある、空きが 20GB 以上、agents-mcp/src と macos/Sources がきれい。最後の行が `doctor: OK` |
 | agents-mcp | scripts/agents_mcp.sh | `bun test`（property test・不変条件・反例の test.failing を含む）と `bun run typecheck` が 0 |
-| mcp-revert | scripts/mcp_revert.sh | agents-mcp/test/reverts の逆パッチ7件それぞれで対応するテストが落ち、戻すと通る。`mcp-revert/revert-check.tsv` が全部 yes |
+| mcp-revert | scripts/mcp_revert.sh | agents-mcp/test/reverts の逆パッチ8件それぞれで対応するテストが落ち、戻すと通る。`mcp-revert/revert-check.tsv` が全部 yes |
 | mcp-drive | scripts/mcp_drive.sh | features/agents-mcp-tools.md の判定が全部 OK（`mcp-drive/checks.tsv`） |
 | splits | scripts/splits.sh | scripts/splittree/test.sh（SplitTree の XCTest 相当と property test を swiftc で回す）が 0 |
 | splits-revert | scripts/splits_revert.sh | scripts/splittree/reverts.sh が 0（逆パッチ3件それぞれで対応するテストが落ちる） |
