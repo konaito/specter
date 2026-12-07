@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- 不具合8件の property test（931f7e5 が2件、41f94ee、f5b91d7、3dff95e、f178c55、f28de85、c6622d7 の名前の重なり）
+- 不具合7件の property test（931f7e5 が2件、41f94ee、f5b91d7、3dff95e、f178c55、f28de85）と、名前の重なり（c6622d7）の例のテスト（src/root-name.test.ts）
 - 逆パッチ8件（agents-mcp/test/reverts/*.patch）で、それぞれのテストが落ちること
 - ツリーの不変条件（I1〜I12）の乱数・網羅の検査。I1〜I5 の乱数の列には fork も入る
 - 深さの上限（agents-mcp/src/depth.test.ts）。既定は2で、孫（深さ2）の spawn_child は断られる。whoami は「深さ: n / 上限 2」と出す
