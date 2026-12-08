@@ -1,0 +1,14 @@
+# test: 古い版の MCP: 新しいセッションが古い版で先に
+diff --git a/src/core.ts b/src/core.ts
+index 0b3a7e5e2..36b9494aa 100644
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -257,7 +257,7 @@ export function createCore(w: World) {
+     const now = w.now();
+     if (cur && cur.closedAt === undefined && cur.host === own.host && cur.terminalId === termId && cur.tty === tty
+       && (!own.name || cur.name === own.name)
+-      && !(sessions && predecessors(reg0, cur, termId, sessions).length)) {
++      && true) {
+       return { rec: structuredClone(cur), session: own, terms };
+     }
+     // 子の数の上限を見るのにペインの一覧が要るので、ロックの外で先に取っておく
