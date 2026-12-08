@@ -181,6 +181,14 @@ extension SplitTree {
             .equalizingSegments(around: view, along: direction.splitDirection)
     }
 
+    /// Even out the run of `direction` splits directly above `view` (see
+    /// `Node.equalizingRun(at:along:)`). If the split directly above `view` is not in
+    /// `direction`, or `view` is not in the tree, the tree is unchanged.
+    func equalizingSegments(around view: ViewType, along direction: Direction) -> Self {
+        guard let root, let path = root.path(to: .leaf(view: view)) else { return self }
+        return .init(root: root.equalizingRun(at: path, along: direction), zoomed: zoomed)
+    }
+
     /// Insert a new view next to the smallest subtree that contains `at` and every view in
     /// `spanning` (Specter: AppleScript `split ... spanning`). The subtree becomes one side
     /// of a new split, so the new view spans the whole height (`left`/`right`) or width
@@ -214,14 +222,6 @@ extension SplitTree {
     func insertingEqualized(view: ViewType, at: ViewType, spanning: [ViewType], direction: NewDirection) throws -> Self {
         try inserting(view: view, at: at, spanning: spanning, direction: direction)
             .equalizingSegments(around: view, along: direction.splitDirection)
-    }
-
-    /// Even out the run of `direction` splits directly above `view` (see
-    /// `Node.equalizingRun(at:along:)`). If the split directly above `view` is not in
-    /// `direction`, or `view` is not in the tree, the tree is unchanged.
-    func equalizingSegments(around view: ViewType, along direction: Direction) -> Self {
-        guard let root, let path = root.path(to: .leaf(view: view)) else { return self }
-        return .init(root: root.equalizingRun(at: path, along: direction), zoomed: zoomed)
     }
 
     /// Find a node containing a view with the specified ID.
