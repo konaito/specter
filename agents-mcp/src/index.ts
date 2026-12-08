@@ -29,8 +29,13 @@ function fail(e: unknown) {
   const msg = e instanceof Error ? e.message : String(e);
   return { content: [{ type: "text" as const, text: `失敗: ${msg}` }], isError: true };
 }
+// 道具を呼んだ中で親の交代（前のセッションの子の引き継ぎ）が起きたら、その案内を返り値の頭に1回だけ付ける
 function run(f: () => string) {
-  try { return text(f()); } catch (e) { return fail(e); }
+  try {
+    const out = f();
+    const n = core.takeNotice();
+    return text(n && !out.includes(n) ? `${n}\n\n${out}` : out);
+  } catch (e) { return fail(e); }
 }
 
 const INSTRUCTIONS_SPECTER = `このセッションは Specter（Ghostty の改名版ターミナル）の中で動いている。
@@ -62,10 +67,14 @@ const INSTRUCTIONS_OUTSIDE = "このセッションは Specter の外で動い�
 
 const ownAtStart = IN_SPECTER ? core.findOwn() : null;
 const grok = ownAtStart?.host === "grok";
+// 道具が呼ばれる前でも、このペインに前のセッションの子孫が残っていると分かるように、案内の頭に書く（親の交代）。
+// 起動を遅らせないように Apple event は使わない。失敗しても起動は止めない
+let adoptHint: string | null = null;
+try { adoptHint = ownAtStart ? core.startupHint(ownAtStart) : null; } catch {}
 
 const server = new McpServer(
   { name: "specter-agents", version: "0.1.0" },
-  { instructions: !IN_SPECTER ? INSTRUCTIONS_OUTSIDE : grok ? INSTRUCTIONS_GROK : INSTRUCTIONS_SPECTER },
+  { instructions: !IN_SPECTER ? INSTRUCTIONS_OUTSIDE : grok ? INSTRUCTIONS_GROK : `${adoptHint ? `${adoptHint}\n` : ""}${INSTRUCTIONS_SPECTER}` },
 );
 
 if (IN_SPECTER) {

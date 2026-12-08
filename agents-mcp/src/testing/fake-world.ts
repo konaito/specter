@@ -99,6 +99,7 @@ export function fakeWorld(opts: FakeOptions = {}) {
     transcript: () => ({ path: null, lines: [], turns: 0 }),
     nodeName: () => "testnode",
     pidAlive: (pid) => { tick(); return alive.has(pid); },
+    ttyOf: (pid) => paneOfPid.get(pid) ?? null,
     kill: (pid) => { if (!opts.ignoreSigterm) at(100, () => alive.delete(pid)); },
     now: () => now,
     sleep: (ms) => { now += ms; tick(); },

@@ -32,6 +32,8 @@ export type World = {
   transcript(sessionId: string, tail: number): TranscriptSummary;
   nodeName(): string;
   pidAlive(pid: number): boolean;
+  // そのプロセスの tty（Apple event を使わない。MCP の起動時の案内に使う）
+  ttyOf(pid: number): string | null;
   kill(pid: number): void;
   now(): number;
   sleep(ms: number): void;
@@ -62,6 +64,38 @@ export function liveness(r: AgentRecord, sessions: Map<string, SessionInfo>, pan
 }
 
 export function isLive(st: Liveness) { return st !== "closed" && st !== "exited"; }
+
+// 引き継ぐ相手: 自分と同じペインで、自分と同じ親・同じ深さにいて、閉じていない Claude の記録のうち、セッションが終わっているもの。
+// 同じ親・同じ深さに限るので、子を移しても深さ（I2）は変わらず、輪もできない。
+// spawn の直後でセッションがまだ見えない子（starting）は除かない。そのペインで動いているのは呼び出した自分なので、起動中の子とは重ならない。
+export function predecessors(reg: Registry, me: { sessionId: string; parent: string | null; depth: number }, terminalId: string,
+  sessions: Map<string, SessionInfo>): AgentRecord[] {
+  return Object.values(reg.agents)
+    .filter((x) => x.terminalId === terminalId && x.sessionId !== me.sessionId && x.closedAt === undefined && hostOf(x) === "claude"
+      && x.depth === me.depth && x.parent === me.parent
+      && !sessions.has(x.sessionId))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.sessionId.localeCompare(b.sessionId));
+}
+
+// me から見た r の続き柄（ツリー上の位置を自分基準で言う）
+export function relation(reg: Registry, meId: string, r: AgentRecord): string {
+  if (r.sessionId === meId) return "あなた";
+  const me = reg.agents[meId];
+  if (!me) return "";
+  // 何段上にいるか（見つからなければ -1）
+  const stepsUp = (from: AgentRecord, to: string): number => {
+    let cur = from.parent ? reg.agents[from.parent] : undefined, n = 1;
+    while (cur && n <= 64) { if (cur.sessionId === to) return n; cur = cur.parent ? reg.agents[cur.parent] : undefined; n++; }
+    return -1;
+  };
+  const a = stepsUp(me, r.sessionId);
+  if (a > 0) return a === 1 ? "親" : a === 2 ? "親の親" : `${a}代上`;
+  const d = stepsUp(r, meId);
+  if (d > 0) return d === 1 ? "子" : d === 2 ? "孫" : d === 3 ? "ひ孫" : `${d}代下`;
+  if (me.parent && r.parent === me.parent) return "兄弟";
+  if (me.parent && r.sessionId !== me.parent && reg.agents[me.parent]?.parent === r.parent && r.parent) return "親の兄弟";
+  return "";
+}
 
 export function lineage(reg: Registry, r: AgentRecord): AgentRecord[] {
   const out: AgentRecord[] = [];
@@ -214,12 +248,20 @@ export function createCore(w: World) {
     const terms = lazyTerms(pane(own));
     const { termId, tty, permissionMode } = paneCache!;
 
-    // 記録が今の状態と同じなら、ロックを取って書き直さない
-    const cur = store.load().agents[own.sessionId];
+    // 記録が今の状態と同じで、引き継ぐ相手もいなければ、ロックを取って書き直さない
+    const reg0 = store.load();
+    const cur = reg0.agents[own.sessionId];
+    // 引き継ぐ相手の候補（同じペインで閉じていない別の Claude の記録）がいるときだけ、生きているセッションを読む
+    const paneMates = own.host === "claude" && Object.values(reg0.agents).some((x) => x.terminalId === termId && x.sessionId !== own.sessionId && x.closedAt === undefined && hostOf(x) === "claude");
+    const sessions = paneMates ? w.sessions() : undefined;
+    const now = w.now();
     if (cur && cur.closedAt === undefined && cur.host === own.host && cur.terminalId === termId && cur.tty === tty
-      && (!own.name || cur.name === own.name)) {
+      && (!own.name || cur.name === own.name)
+      && !(sessions && predecessors(reg0, cur, termId, sessions).length)) {
       return { rec: structuredClone(cur), session: own, terms };
     }
+    // 子の数の上限を見るのにペインの一覧が要るので、ロックの外で先に取っておく
+    if (sessions) terms();
 
     const rec = store.update((reg) => {
       let r = reg.agents[own.sessionId];
@@ -247,9 +289,80 @@ export function createCore(w: World) {
       r.terminalId = termId;
       r.tty = tty;
       delete r.closedAt;
+      if (sessions) adopt(reg, r, termId, sessions, terms, now);
       return structuredClone(r);
     });
     return { rec, session: own, terms };
+  }
+
+  // 親の交代（2026-12-02 meta-d8→meta-a1、2026-12-08 meta-7e9fa97b→meta-213b0bae）。
+  // ペインの claude が利用上限などで終わり、同じペインで人が別の sessionId のセッションを開くと、前の持ち主の子孫が宙に浮く。
+  // 前の持ち主のセッションが終わっているときだけ、その子を自分の子に移す（生きていれば fork なので I4 のまま何もしない）。
+  // 移すので、どの子も2つの親の children に同時には入らない。前の持ち主には closedAt と adoptedBy を付ける。
+  // 前の持ち主が後で claude --resume で戻っても子は戻らない。戻ったセッションがこの記録と同じペインに来て、
+  // そのとき自分（引き継いだ側）が終わっていれば、同じ規則で引き継ぎ返す。
+  // 子の数の上限（I5）を超えるときは、その相手からは移さない（whoami で知らせる）。
+  // 子は system prompt に前の親の名前を持っているので、新しい宛先は人か新しい親が SendMessage で知らせる。MCP からは送れない。
+  let notice: string | null = null;
+  function adopt(reg: Registry, r: AgentRecord, termId: string, sessions: Map<string, SessionInfo>, terms: () => Term[], now: number): void {
+    const at = new Date(now).toISOString();
+    for (const p of predecessors(reg, r, termId, sessions)) {
+      const union = [...new Set([...r.children, ...p.children])];
+      if (slotKids({ ...r, children: union }, reg, sessions, terms).kids.length > MAX_CHILDREN) {
+        notice = `前のセッション ${p.name}（sessionId ${sid8(p.sessionId)}…）の子を引き継ぐと、子の数の上限（${MAX_CHILDREN}）を超えるので引き継がなかった。終わった子を close_child で閉じてから、もう一度道具を呼ぶと引き継ぐ。`;
+        continue;
+      }
+      const moved = p.children.filter((id) => reg.agents[id]);
+      for (const id of moved) {
+        reg.agents[id].parent = r.sessionId;
+        if (!r.children.includes(id)) r.children.push(id);
+      }
+      p.children = [];
+      p.closedAt = at;
+      p.adoptedBy = r.sessionId;
+      (r.adoptedFrom ??= []).push({ sessionId: p.sessionId, name: p.name, at, children: moved });
+      delete r.adoptedBy;
+      notice = adoptionLines(reg, r, sessions, terms).join("\n") || null;
+    }
+  }
+
+  // whoami と最初の道具の返り値に出す引き継ぎの案内
+  function adoptionLines(reg: Registry, me: AgentRecord, sessions: Map<string, SessionInfo>, terms: () => Term[]): string[] {
+    const out: string[] = [];
+    for (const a of me.adoptedFrom ?? []) {
+      const live = a.children.map((id) => reg.agents[id])
+        .filter((c): c is AgentRecord => !!c && c.parent === me.sessionId && isLive(lv(c, sessions, terms).state));
+      if (!live.length) continue;
+      out.push(`引き継ぎ: 同じペインの前のセッション ${a.name}（sessionId ${sid8(a.sessionId)}…）が終わっていたので、その子 ${a.children.length}人を自分の子として引き継いだ（孫はその下のまま）。`
+        + `子はまだ親を ${a.name} だと思っているので、SendMessage で「親は ${me.name}（sessionId ${sid8(me.sessionId)}…）に替わった。報告はこちらへ」と知らせる（MCP からは送れない）。知らせる相手: ${live.map((c) => c.name).join(", ")}`);
+    }
+    const by = me.adoptedBy ? reg.agents[me.adoptedBy] : undefined;
+    if (by) out.push(`引き継がれた: このセッションが終わっている間に、同じペインで開いた ${by.name}（sessionId ${sid8(by.sessionId)}…）が子を引き継いだ。いまの子の親は ${by.name}。`);
+    return out;
+  }
+
+  // 最初の道具の返り値に付ける案内を1回だけ渡す
+  function takeNotice(): string | null { const n = notice; notice = null; return n; }
+
+  // MCP の起動時（道具が呼ばれる前）に、このペインに引き継ぐべき前のセッションの子孫がいるかを、Apple event を使わずに見る。
+  // ペインは tty で見る（tty は閉じたペインのものが使い回されうるので「かもしれない」と書き、確かめは whoami に任せる）。書き込まない。
+  function startupHint(own: SessionInfo): string | null {
+    if (own.host !== "claude") return null;
+    const tty = w.ttyOf(own.pid);
+    if (!tty) return null;
+    const reg = store.load();
+    if (reg.agents[own.sessionId]?.children.length) return null;
+    const cands = Object.values(reg.agents).filter((x) => x.tty === tty && x.sessionId !== own.sessionId && x.closedAt === undefined && hostOf(x) === "claude" && x.children.length);
+    if (!cands.length) return null;
+    const sessions = w.sessions();
+    for (const p of cands) {
+      if (sessions.has(p.sessionId)) continue;
+      const live = p.children.map((id) => reg.agents[id]).filter((c) => c && c.closedAt === undefined && sessions.has(c.sessionId)).map((c) => c!.name);
+      if (!live.length) continue;
+      return `注意: このペイン（${tty}）で前に動いていたセッション ${p.name}（sessionId ${sid8(p.sessionId)}…）は終わっていて、その子 ${live.join(", ")} がまだ動いている。`
+        + `最初に specter-agents の whoami を呼ぶ（ToolSearch で select:mcp__specter-agents__whoami）と、同じペインなら、その子孫を自分の子として引き継ぐ。引き継いだら whoami の案内どおり、SendMessage で子に新しい親の名前を知らせる。`;
+    }
+    return null;
   }
 
   // 生きているセッション。Claude の子に加え、今の Grok 親がいれば idle として入れる。
@@ -302,7 +415,16 @@ export function createCore(w: World) {
     const parent = me.parent ? reg.agents[me.parent] : undefined;
     const kids = me.children.map((id) => reg.agents[id]).filter(Boolean) as AgentRecord[];
     const states = kids.map((k) => lv(k, sessions, self.terms).state);
-    const kidLines = kids.map((k, i) => { const st = store.statusOf(k); return `  - ${k.name} [${states[i]}]「${k.title}」${st ? ` 〔${st.state}: ${st.note}〕` : ""}`; });
+    // 子の下に、閉じていない孫を1段だけ字下げして出す（自分から見た位置関係）
+    const adopted = new Set((me.adoptedFrom ?? []).flatMap((a) => a.children));
+    const kidLines = kids.flatMap((k, i) => {
+      const st = store.statusOf(k);
+      const from = adopted.has(k.sessionId) ? `（${me.adoptedFrom!.find((a) => a.children.includes(k.sessionId))!.name} から引き継いだ）` : "";
+      const grands = k.children.map((id) => reg.agents[id]).filter((g): g is AgentRecord => !!g && g.closedAt === undefined)
+        .map((g) => `      └ 孫 ${g.name} [${lv(g, sessions, self.terms).state}]「${g.title}」`);
+      return [`  - ${k.name} [${states[i]}]「${k.title}」${from}${st ? ` 〔${st.state}: ${st.note}〕` : ""}`, ...grands];
+    });
+    const adoption = adoptionLines(reg, me, sessions, self.terms);
     const liveKids = kids.filter((_, i) => isLive(states[i]));
     const live = liveKids.length;
     const slots = slotKids(me, reg, sessions, self.terms);
@@ -317,6 +439,7 @@ export function createCore(w: World) {
       clash.length
         ? `注意: 同じ名前「${me.name}」のセッションがほかにも動いている（${clash.map((s) => `sessionId ${sid8(s.sessionId)}…`).join(", ")}）。自分の sessionId: ${sid8(me.sessionId)}…。名前だけでは宛先を見分けられないので、子の名前と依頼文には自分の sessionId の先頭8桁を入れる`
         : "",
+      ...adoption,
       `役割: ${me.parent ? "子エージェント" : "根（人が開いたセッション）"}`,
       `系譜: ${lineage(reg, me).map((x) => x.name).join(" › ")}`,
       `深さ: ${me.depth} / 上限 ${MAX_DEPTH}`,
@@ -494,7 +617,9 @@ export function createCore(w: World) {
       if (!showClosed && !isRoot && (l.state === "closed")) return;
       const ss = store.statusOf(r);
       const st = ss ? ` 〔${ss.state}: ${ss.note}・${ago(Date.parse(ss.at), w.now())}〕` : "";
-      const you = id === meId ? "  ← あなた" : "";
+      // 自分から見た続き柄（親、兄弟、子、孫など）を添える
+      const rel = relation(reg, meId, r);
+      const you = id === meId ? "  ← あなた" : rel ? `  （あなたの${rel}）` : "";
       const head = isRoot ? "" : prefix + (last ? "└─ " : "├─ ");
       lines.push(`${head}${r.name} [${l.state}] 深さ${r.depth}「${r.title || "-"}」${st}${you}`);
       const kids = r.children.filter((c) => reg.agents[c] && (showClosed || lv(reg.agents[c], sessions, terms).state !== "closed"));
@@ -548,7 +673,7 @@ export function createCore(w: World) {
     return `${a.name} のペインにフォーカスした`;
   }
 
-  return { store, warm, resolveSelf, whoami, spawnChild, closeChild, listTree, inspectAgent, setStatus, focusAgent, findOwn };
+  return { store, warm, resolveSelf, whoami, spawnChild, closeChild, listTree, inspectAgent, setStatus, focusAgent, findOwn, takeNotice, startupHint };
 }
 
 export type Core = ReturnType<typeof createCore>;

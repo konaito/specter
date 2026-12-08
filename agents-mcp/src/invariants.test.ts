@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import fc from "fast-check";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createCore, isLive, liveness, type Core, type World } from "./core.ts";
+import { createCore, isLive, liveness, predecessors, type Core, type World } from "./core.ts";
 import { registryStore, LOCK_WAIT_MS, type Registry } from "./registry.ts";
 import { parseTerminals, realWorld } from "./world.ts";
 import { fakeWorld } from "./testing/fake-world.ts";
@@ -23,7 +23,9 @@ type Op =
   | { k: "root"; name: string }
   | { k: "status"; a: number }
   | { k: "wait"; ms: number }
-  | { k: "fork"; a: number };
+  | { k: "fork"; a: number }
+  | { k: "reopen"; a: number }
+  | { k: "back"; a: number };
 
 type Sim = ReturnType<typeof sim>;
 
@@ -65,6 +67,21 @@ function sim(opts: { maxDepth?: number; maxChildren?: number } = {}) {
           coreOf(s.sessionId)!.resolveSelf();
           break;
         }
+        // 親の交代: a の claude が利用上限などで終わり、同じペインで人が別の sessionId のセッションを開き、道具を呼ぶ。
+        // 呼んだ後は、同じペインの終わった同じ深さの記録が残らない（子を引き継いだ）か、上限で断ったと案内している
+        case "reopen": {
+          const a = pick(as, op.a);
+          if (!a || !f.terms.some((t) => t.id === a.terminalId)) break;
+          f.exitSession(a.sessionId);
+          const s = f.openFork(a.tty, `${a.name}-re`);
+          const c = coreOf(s.sessionId)!;
+          const me = c.resolveSelf().rec;
+          const left = predecessors(c.store.load(), me, me.terminalId, f.world.sessions());
+          if (left.length) expect(c.takeNotice()).toContain("上限");
+          break;
+        }
+        // 終わった a が claude --resume で戻り（同じ sessionId、同じペイン）、道具を呼ぶ
+        case "back": { const a = pick(as, op.a); if (a && f.resume(a.sessionId)) coreOf(a.sessionId)?.resolveSelf(); break; }
       }
     } catch (e) {
       // 上限・子孫でない・動いている子がいる、は道具が断る正しい失敗。それ以外は不具合として外に出す
@@ -126,9 +143,11 @@ const opBase = (n: number) => fc.oneof(
   fc.record({ k: fc.constant("status" as const), a: fc.nat(n) }),
   fc.record({ k: fc.constant("wait" as const), ms: fc.constantFrom(1000, 31000) }),
   fc.record({ k: fc.constant("fork" as const), a: fc.nat(n) }),
+  fc.record({ k: fc.constant("reopen" as const), a: fc.nat(n) }),
+  fc.record({ k: fc.constant("back" as const), a: fc.nat(n) }),
 ) as fc.Arbitrary<Op>;
 
-test("I1〜I5: spawn・close・終了・手で閉じる・状態・時間・fork の列を流しても、ツリーの形と上限が保たれる（乱数 300 列）", () => {
+test("I1〜I5: spawn・close・終了・手で閉じる・状態・時間・fork・親の交代（開き直し、resume）の列を流しても、ツリーの形と上限が保たれる（乱数 300 列）", () => {
   fc.assert(fc.property(fc.array(opBase(8), { maxLength: 25 }), fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 4 }), (ops, maxDepth, maxChildren) => {
     const s = sim({ maxDepth, maxChildren });
     for (const op of ops) { s.apply(op); checkTree(s); checkChildLimit(s); }

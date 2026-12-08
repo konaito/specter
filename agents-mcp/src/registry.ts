@@ -20,7 +20,13 @@ export type AgentRecord = {
   createdAt: string;
   closedAt?: string;
   selfStatus?: { state: string; note: string; at: string };
+  // 親の交代（core.ts の adopt）。どちらも任意のフィールドなので、知らない古い版の MCP は読み飛ばし、書き戻すときもそのまま残す。
+  // adoptedBy: このセッションが終わった後、同じペインで開いたセッションが子を引き継いだ。引き継がれた記録には closedAt も付く
+  adoptedBy?: string;
+  // adoptedFrom: 同じペインの前のセッションから子を引き継いだ記録（古い順）
+  adoptedFrom?: Adoption[];
 };
+export type Adoption = { sessionId: string; name: string; at: string; children: string[] };
 export type Registry = { version: 1; agents: Record<string, AgentRecord> };
 export type SelfStatus = NonNullable<AgentRecord["selfStatus"]>;
 

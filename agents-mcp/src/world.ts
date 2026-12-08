@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { claudeChildCommand, claudePermissionMode, claudeSessionByPid, findOwnClaude, readClaudeSessions, summarizeClaudeTranscript } from "./claude-host.ts";
 import { findOwnGrok, grokPermissionModeOf } from "./grok-host.ts";
 import { readNodeName } from "./from-line.ts";
-import { pidAlive, sh } from "./proc.ts";
+import { pidAlive, sh, ttyOf } from "./proc.ts";
 import { NotInSpecter, findPane } from "./pane.ts";
 import { DEFAULT_MAX_DEPTH, type Direction, type Term, type World } from "./core.ts";
 
@@ -136,6 +136,7 @@ export function realWorld(env: Record<string, string | undefined> = process.env)
     transcript: summarizeClaudeTranscript,
     nodeName: readNodeName,
     pidAlive,
+    ttyOf,
     kill: (pid) => process.kill(pid, "SIGTERM"),
     now: Date.now,
     sleep: (ms) => Bun.sleepSync(ms),
