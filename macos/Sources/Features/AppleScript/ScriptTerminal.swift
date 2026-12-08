@@ -129,6 +129,20 @@ final class ScriptTerminal: NSObject {
             baseConfig = nil
         }
 
+        // `spanning {terminal, ...}`: split the smallest subtree that holds this terminal and
+        // these terminals. Terminals that are gone or in another tab are skipped. A value
+        // that is given but cannot be read as terminals is an error, so that a caller does
+        // not silently get a single-pane split.
+        var spanning: [Ghostty.SurfaceView] = []
+        if let raw = command.evaluatedArguments?["spanning"] {
+            guard let terminals = Self.scriptTerminals(from: raw) else {
+                command.scriptErrorNumber = errAECoercionFail
+                command.scriptErrorString = "spanning must be a list of terminals."
+                return nil
+            }
+            spanning = terminals.compactMap(\.surfaceView)
+        }
+
         guard let controller = BaseTerminalController.controller(owning: surfaceView) else {
             command.scriptErrorNumber = errAEEventFailed
             command.scriptErrorString = "Terminal is not in a splittable window."
@@ -138,7 +152,8 @@ final class ScriptTerminal: NSObject {
         guard let newView = controller.newSplit(
             at: surfaceView,
             direction: direction,
-            baseConfig: baseConfig
+            baseConfig: baseConfig,
+            spanning: spanning
         ) else {
             command.scriptErrorNumber = errAEEventFailed
             command.scriptErrorString = "Failed to create split."
@@ -146,6 +161,25 @@ final class ScriptTerminal: NSObject {
         }
 
         return ScriptTerminal(surfaceView: newView)
+    }
+
+    /// Reads the `spanning` argument: a terminal or a list of terminals, each given either
+    /// as the terminal object or as an object specifier that evaluates to one. Returns nil
+    /// when any element is something else.
+    private static func scriptTerminals(from raw: Any) -> [ScriptTerminal]? {
+        let items: [Any] = (raw as? [Any]) ?? [raw]
+        var out: [ScriptTerminal] = []
+        for item in items {
+            if let terminal = item as? ScriptTerminal {
+                out.append(terminal)
+            } else if let specifier = item as? NSScriptObjectSpecifier,
+                      let terminal = specifier.objectsByEvaluatingSpecifier as? ScriptTerminal {
+                out.append(terminal)
+            } else {
+                return nil
+            }
+        }
+        return out
     }
 
     /// Handler for `focus <terminal>`.

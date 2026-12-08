@@ -23,8 +23,10 @@ export type World = {
   terminals(): Term[]; // Specter のペイン一覧。起動していなければ NotInSpecter
   findPane(own: SessionInfo, terms: Term[]): { term: Term; tty: string };
   permissionMode(own: SessionInfo): PermissionMode;
-  // anchor のペインを割り、新しいペインで command を動かし、そのタブの分割をそろえる
-  split(p: { anchor: string; direction: Direction; cwd: string; command: string }): { id: string; tty: string; equalized: boolean };
+  // anchor のペインを割り、新しいペインで command を動かし、そのタブの分割をそろえる。
+  // span があれば、anchor と span のペインを全部含む最小の部分木を割る（Specter の split … spanning）。
+  // 古い Specter.app が spanning を知らず anchor のペイン1枚だけを割ったときは narrowed を true にする
+  split(p: { anchor: string; direction: Direction; cwd: string; command: string; span?: string[] }): { id: string; tty: string; equalized: boolean; narrowed?: boolean };
   equalize(terminalId: string): boolean;
   closeTerminal(terminalId: string): void;
   focus(terminalId: string): void;
@@ -465,6 +467,23 @@ export function createCore(w: World) {
     ].filter(Boolean).join("\n");
   }
 
+  // r の子孫（閉じていない記録）のうち、いまペインがあるものの terminalId。r 自身のペインは含めない
+  function descendantPanes(reg: Registry, r: AgentRecord, present: Set<string>): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>([r.sessionId]);
+    const walk = (x: AgentRecord) => {
+      for (const id of x.children) {
+        const c = reg.agents[id];
+        if (!c || seen.has(id)) continue;
+        seen.add(id);
+        if (c.closedAt === undefined && c.terminalId && c.terminalId !== r.terminalId && present.has(c.terminalId) && !out.includes(c.terminalId)) out.push(c.terminalId);
+        walk(c);
+      }
+    };
+    walk(r);
+    return out;
+  }
+
   function spawnChild(self: Self, a: SpawnArgs) {
     // 分割の AppleScript は起動していない Specter を立ち上げてしまうので、先にペインの一覧で起動を確かめる
     self.terms();
@@ -484,9 +503,12 @@ export function createCore(w: World) {
       throw new Error(`同時に動かせる子の上限（${MAX_CHILDREN}）に達している。${idle}終わった子を close_child で閉じてから作って`);
     }
 
-    // 配置の規則: 最初の子は自分の下、2人目以降は直前の子の右
+    // 配置の規則: 最初の子は自分の下、2人目以降は直前の子の右。
+    // 割るのは anchor のペイン1枚ではなく、anchor とその子孫のペインをまとめた範囲（span）。
+    // こうすると各子が1つの列を持ち、孫はその親の列の中に並ぶ。孫を兄弟より先に作っても、兄弟は孫ごとの列の右に入る。
     const anchor = liveKids.length === 0 ? me : liveKids[liveKids.length - 1];
     const direction: Direction = liveKids.length === 0 ? "down" : "right";
+    const span = descendantPanes(reg0, anchor, new Set(self.terms().map((t) => t.id)));
 
     const cwd = a.cwd ?? self.session.cwd;
     if (!existsSync(cwd)) throw new Error(`作業ディレクトリが無い: ${cwd}`);
@@ -527,15 +549,16 @@ export function createCore(w: World) {
 
     // 直前の子のペインを半分に割るので、そのままだと子の幅が 4:2:1:1 になる。
     // 分割の直後に equalize_splits でタブ全体の比率を葉の数に合わせ、子の列を等幅にする。
-    let split: { id: string; tty: string; equalized: boolean };
+    let split: ReturnType<World["split"]>;
     try {
-      split = w.split({ anchor: anchor.terminalId, direction, cwd, command });
+      split = w.split({ anchor: anchor.terminalId, direction, cwd, command, ...(span.length ? { span } : {}) });
     } catch (e) {
       // 割れなかった予約は閉じた記録として残す（記録は消さない）
       store.update((reg) => { const r = reg.agents[sessionId]; if (r) r.closedAt = new Date(w.now()).toISOString(); });
       throw e;
     }
     const { id: terminalId, tty, equalized } = split;
+    const narrowed = split.narrowed === true;
     rec.terminalId = terminalId;
     rec.tty = tty;
     store.update((reg) => {
@@ -549,7 +572,7 @@ export function createCore(w: World) {
       if (w.sessions().has(sessionId)) { started = true; break; }
       w.sleep(50);
     }
-    return { rec, anchor, direction, started, equalized };
+    return { rec, anchor, direction, started, equalized, span, narrowed };
   }
 
   // 閉じたペインの分の幅は隣が引き取るだけなので、子が残っていると幅が偏る

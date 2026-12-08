@@ -106,10 +106,13 @@ if (IN_SPECTER) {
     },
   }, async (a) => run(() => {
     const self = core.resolveSelf();
-    const { rec, anchor, direction, started, equalized } = core.spawnChild(self, a);
+    const { rec, anchor, direction, started, equalized, span, narrowed } = core.spawnChild(self, a);
+    const where = anchor.sessionId === self.rec.sessionId ? "自分" : `子 ${anchor.name}`;
+    const target = span.length && !narrowed ? `${where}とその子孫のペイン${span.length}枚をまとめた範囲` : `${where} のペイン`;
     return [
       `子「${rec.name}」を起動した。`,
-      `- 置き場所: ${anchor.sessionId === self.rec.sessionId ? "自分" : `子 ${anchor.name}`} のペインを${direction === "down" ? "下" : "右"}に分割${equalized ? "し、タブ内の分割の幅をそろえた" : "（幅をそろえる equalize_splits は失敗した）"}`,
+      `- 置き場所: ${target}を${direction === "down" ? "下" : "右"}に分割${equalized ? "し、タブ内の分割の幅をそろえた" : "（幅をそろえる equalize_splits は失敗した）"}`,
+      narrowed ? `- 注意: 古い Specter.app なので範囲ごと割れず、${where}のペイン1枚を割った。${where}の子孫のペインは新しい子の列に入らない。Specter.app を新しくすると直る` : "",
       `- 深さ: ${rec.depth} / 上限 ${MAX_DEPTH}`,
       `- 権限モード: ${rec.permissionMode}`,
       `- 起動: ${started ? "セッションの開始を確認した" : "まだセッションが見えない（list_tree で確かめて）"}`,
@@ -117,7 +120,7 @@ if (IN_SPECTER) {
         ? `- 報告: 子は最後の返答に結論を書く。inspect_agent で「${rec.name}」を読む。読み終わったら close_child で閉じる。追加の指示は新しい子に出す。`
         : `- 宛先: SendMessage の to に "${rec.name}" を入れれば追加の指示を送れる。終わったら子から報告が届く。報告を確かめたら、すぐ close_child で閉じる。`,
       `- 様子: inspect_agent で会話記録の最新部分を読める。`,
-    ].join("\n");
+    ].filter(Boolean).join("\n");
   }));
 
   server.registerTool("list_tree", {

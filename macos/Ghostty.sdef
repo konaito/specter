@@ -197,6 +197,10 @@
       <parameter name="with configuration" code="GSpS" type="surface configuration" optional="yes" description="Base surface configuration for the new split terminal.">
         <cocoa key="configuration"/>
       </parameter>
+      <parameter name="spanning" code="GSpN" optional="yes" description="Other terminals in the same tab. The new terminal is placed next to the smallest group of splits that holds the split terminal and all of these, instead of next to the split terminal alone.">
+        <type type="terminal" list="yes"/>
+        <cocoa key="spanning"/>
+      </parameter>
       <result type="terminal" description="The newly created terminal."/>
     </command>
 

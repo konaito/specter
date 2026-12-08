@@ -59,14 +59,20 @@ export function parseTerminals(out: string): Term[] | "MISMATCH" {
 }
 
 // 分割して新しいペインでコマンドを動かし、続けて equalize_splits でタブの分割をそろえる（3dff95e）。失敗しても子の起動は止めない。
-export function splitScript(p: { anchor: string; direction: Direction; cwd: string; command: string }, bundleId = BUNDLE_ID): string {
+// span があれば `spanning` で、anchor と span のペインを全部含む最小の部分木を割る。span のペインは1枚ずつ try で探し、
+// 一覧を取った後に閉じたペインは飛ばす（1枚消えただけで spawn を落とさない）。span が無いときの文は前と同じ。
+export function splitScript(p: { anchor: string; direction: Direction; cwd: string; command: string; span?: string[] }, bundleId = BUNDLE_ID): string {
+  const span = p.span ?? [];
+  const spanLines = span.length
+    ? "  set sp to {}\n" + span.map((id) => `  try\n    set end of sp to (first terminal whose id is ${asStr(id)})\n  end try\n`).join("")
+    : "";
   return `set TB to character id 9
 ${tellSpecter(bundleId)}
   set t to first terminal whose id is ${asStr(p.anchor)}
-  set cfg to new surface configuration
+${spanLines}  set cfg to new surface configuration
   set initial working directory of cfg to ${asStr(p.cwd)}
   set command of cfg to ${asStr(p.command)}
-  set c to split t direction ${p.direction} with configuration cfg
+  set c to split t direction ${p.direction}${span.length ? " spanning sp" : ""} with configuration cfg
   set eq to false
   try
     set eq to perform action "equalize_splits" on c
@@ -81,6 +87,28 @@ const onTerminal = (verb: string) => (terminalId: string, bundleId = BUNDLE_ID) 
 export const equalizeScript = onTerminal('perform action "equalize_splits" on');
 export const closeScript = onTerminal("close");
 export const focusScript = onTerminal("focus");
+
+// split の本体。run は osascript（テストでは偽物）。
+// spanning を知らない古い Specter.app では、文のコンパイルで構文エラー（-2741 など）になり、何も割られていない。
+// そのときだけ spanning なしで anchor のペイン1枚を割り直し、narrowed を返す。実行時のエラーは割り直さない。
+export function splitWith(p: Parameters<World["split"]>[0], run: (script: string) => string, bundleId = BUNDLE_ID): ReturnType<World["split"]> {
+  let out: string;
+  let narrowed = false;
+  try {
+    out = run(splitScript(p, bundleId));
+  } catch (e) {
+    if (!p.span?.length || !isSyntaxError(e)) throw e;
+    out = run(splitScript({ ...p, span: [] }, bundleId));
+    narrowed = true;
+  }
+  const [id, tty, eq] = out.split("\t");
+  return { id, tty, equalized: eq === "true", narrowed };
+}
+
+// osascript の構文エラー（文のコンパイルで落ちた）。例: "68:77: syntax error: …が見つかりました。 (-2741)"
+export function isSyntaxError(e: unknown): boolean {
+  return /syntax error:[\s\S]*\(-27\d\d\)/.test(e instanceof Error ? e.message : String(e));
+}
 
 export function osa(script: string, timeoutMs = 15000): string {
   const r = sh("/usr/bin/osascript", ["-"], script, timeoutMs);
@@ -125,10 +153,7 @@ export function realWorld(env: Record<string, string | undefined> = process.env)
     terminals: specterTerminals,
     findPane: (own, terms) => findPane(own.host, own.pid, terms),
     permissionMode: (own) => own.host === "grok" ? grokPermissionModeOf(own.pid) : claudePermissionMode(own.pid),
-    split(p) {
-      const [id, tty, eq] = osa(splitScript(p)).split("\t");
-      return { id, tty, equalized: eq === "true" };
-    },
+    split: (p) => splitWith(p, osa),
     equalize: (id) => osa(equalizeScript(id)) === "true",
     closeTerminal: (id) => { osa(closeScript(id)); },
     focus: (id) => { osa(focusScript(id)); },

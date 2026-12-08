@@ -16,6 +16,37 @@ export type FakeOptions = {
 
 export type Call = { op: "split" | "equalize" | "close" | "focus"; id: string; at: number; terms: string[] };
 
+// タブの分割木（Specter の SplitTree と同じ二分木）。h は左右、v は上下に並べる。比率は持たない。
+export type Tree = { leaf: string } | { dir: "h" | "v"; a: Tree; b: Tree };
+const leaves = (t: Tree): string[] => "leaf" in t ? [t.leaf] : [...leaves(t.a), ...leaves(t.b)];
+// 根から id の葉までの道（"a" か "b" の列）。無ければ null
+const pathTo = (t: Tree, id: string): string[] | null => {
+  if ("leaf" in t) return t.leaf === id ? [] : null;
+  const a = pathTo(t.a, id);
+  if (a) return ["a", ...a];
+  const b = pathTo(t.b, id);
+  return b ? ["b", ...b] : null;
+};
+const replaceAt = (t: Tree, path: string[], f: (n: Tree) => Tree): Tree => {
+  if (!path.length) return f(t);
+  if ("leaf" in t) throw new Error("bad path");
+  return path[0] === "a" ? { ...t, a: replaceAt(t.a, path.slice(1), f) } : { ...t, b: replaceAt(t.b, path.slice(1), f) };
+};
+// 葉を消す。兄弟が親の位置に入る（SplitTree.removing と同じ）
+const removeLeaf = (t: Tree, id: string): Tree | null => {
+  if ("leaf" in t) return t.leaf === id ? null : t;
+  const a = removeLeaf(t.a, id), b = removeLeaf(t.b, id);
+  if (!a) return b;
+  if (!b) return a;
+  return { ...t, a, b };
+};
+// 同じ向きの入れ子を平らにして文字列にする（h(h(a,b),c) と h(a,h(b,c)) は同じ見た目なので同じ文字列）
+export function renderTree(t: Tree, name: (id: string) => string = (x) => x): string {
+  if ("leaf" in t) return name(t.leaf);
+  const run = (n: Tree): Tree[] => (!("leaf" in n) && n.dir === t.dir) ? [...run(n.a), ...run(n.b)] : [n];
+  return `${t.dir}(${run(t).map((n) => renderTree(n, name)).join(",")})`;
+}
+
 // 作った一時ディレクトリは、テストのプロセスが終わるときにまとめて消す
 const made: string[] = [];
 process.on("exit", () => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
@@ -30,6 +61,17 @@ export function fakeWorld(opts: FakeOptions = {}) {
   const pending: { at: number; f: () => void }[] = []; // 時刻つきの出来事
   const alive = new Set<number>();
   const calls: Call[] = [];
+  const trees: Tree[] = []; // タブごとの分割木。人が開いたペイン（openRoot）ごとに1つ
+  const treeIndexOf = (id: string) => trees.findIndex((t) => pathTo(t, id) !== null);
+  // anchor と span のうち同じ木にあるペインを全部含む最小の部分木を、direction の側で割る
+  const splitTree = (anchor: string, span: string[], direction: "down" | "right", id: string) => {
+    const i = treeIndexOf(anchor);
+    if (i < 0) return;
+    const paths = [anchor, ...span].map((x) => pathTo(trees[i], x)).filter((x): x is string[] => x !== null);
+    const common: string[] = [];
+    for (let k = 0; paths.every((p) => k < p.length && p[k] === paths[0][k]); k++) common.push(paths[0][k]);
+    trees[i] = replaceAt(trees[i], common, (n) => ({ dir: direction === "down" ? "v" : "h", a: n, b: { leaf: id } }));
+  };
   let own: SessionInfo | null = null;
 
   const tick = () => {
@@ -45,7 +87,12 @@ export function fakeWorld(opts: FakeOptions = {}) {
     terms.push(t);
     return t;
   };
-  const removePane = (id: string) => { const i = terms.findIndex((t) => t.id === id); if (i >= 0) terms.splice(i, 1); };
+  const removePane = (id: string) => {
+    const i = terms.findIndex((t) => t.id === id);
+    if (i >= 0) terms.splice(i, 1);
+    const k = treeIndexOf(id);
+    if (k >= 0) { const t = removeLeaf(trees[k], id); if (t) trees[k] = t; else trees.splice(k, 1); }
+  };
   const startSession = (sessionId: string, name: string, cwd: string, tty: string): SessionInfo => {
     const pid = nextPid++;
     alive.add(pid);
@@ -75,6 +122,7 @@ export function fakeWorld(opts: FakeOptions = {}) {
       tick();
       if (!terms.some((t) => t.id === p.anchor)) throw new Error(`AppleScript が失敗した: no terminal ${p.anchor}`);
       const t = addPane();
+      splitTree(p.anchor, (p as { span?: string[] }).span ?? [], p.direction, t.id);
       calls.push({ op: "split", id: t.id, at: now, terms: termIds() });
       calls.push({ op: "equalize", id: t.id, at: now, terms: termIds() });
       // コマンドの中の --session-id と --name から子のセッションを起動する
@@ -111,6 +159,7 @@ export function fakeWorld(opts: FakeOptions = {}) {
     // 人がペインを開き、そこで claude を起動する（ツリーの根になる）
     openRoot(name: string, sessionId = world.uuid()): SessionInfo {
       const t = addPane(name);
+      trees.push({ leaf: t.id });
       return startSession(sessionId, name, stateDir, t.tty);
     },
     // tty のペインで fork したセッション。Claude Code のデーモンの裏の pty で動き、ペインはそのペインに解決する
@@ -143,5 +192,8 @@ export function fakeWorld(opts: FakeOptions = {}) {
     paneOf: (pid: number) => paneOfPid.get(pid),
     setPaneOf: (pid: number, tty: string) => paneOfPid.set(pid, tty),
     now: () => now,
+    // terminalId を含むタブの分割木（無ければ null）
+    treeOf: (terminalId: string): Tree | null => trees[treeIndexOf(terminalId)] ?? null,
+    leavesOf: (t: Tree) => leaves(t),
   };
 }

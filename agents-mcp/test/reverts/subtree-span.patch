@@ -1,0 +1,14 @@
+# test: 配置: 孫を兄弟より先に作っても
+diff --git a/src/core.ts b/src/core.ts
+index 75df54584..3891d43c7 100644
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -551,7 +551,7 @@ export function createCore(w: World) {
+     // 分割の直後に equalize_splits でタブ全体の比率を葉の数に合わせ、子の列を等幅にする。
+     let split: ReturnType<World["split"]>;
+     try {
+-      split = w.split({ anchor: anchor.terminalId, direction, cwd, command, ...(span.length ? { span } : {}) });
++      split = w.split({ anchor: anchor.terminalId, direction, cwd, command });
+     } catch (e) {
+       // 割れなかった予約は閉じた記録として残す（記録は消さない）
+       store.update((reg) => { const r = reg.agents[sessionId]; if (r) r.closedAt = new Date(w.now()).toISOString(); });

@@ -287,7 +287,8 @@ class BaseTerminalController: NSWindowController,
         at oldView: Ghostty.SurfaceView,
         direction: SplitTree<Ghostty.SurfaceView>.NewDirection,
         baseConfig config: Ghostty.SurfaceConfiguration? = nil,
-        atRoot: Bool = false
+        atRoot: Bool = false,
+        spanning: [Ghostty.SurfaceView] = []
     ) -> Ghostty.SurfaceView? {
         // We can only create new splits for surfaces in our tree.
         guard surfaceTree.root?.node(view: oldView) != nil else { return nil }
@@ -302,6 +303,14 @@ class BaseTerminalController: NSWindowController,
             if atRoot {
                 newTree = try surfaceTree.insertingAtRoot(
                     view: newView,
+                    direction: direction)
+            } else if !spanning.isEmpty {
+                // Split the smallest subtree that holds oldView and the spanning views
+                // (AppleScript `split ... spanning`), rebalanced like below.
+                newTree = try surfaceTree.insertingEqualized(
+                    view: newView,
+                    at: oldView,
+                    spanning: spanning,
                     direction: direction)
             } else {
                 // Rebalance the panes along the new split's direction in the same tree

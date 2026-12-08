@@ -1329,3 +1329,88 @@ struct SplitTreeTests {
         #expect(nodeIds.count == 2)
     }
 }
+
+// MARK: - inserting(view:at:spanning:direction:) (Specter: AppleScript `split ... spanning`)
+
+extension SplitTreeTests {
+    /// sotsuron (2026-12-09): root over a row of children; launch has two grandchildren
+    /// below it. A sibling split to the right of launch's whole column is full height of
+    /// that column, and the grandchildren stay inside launch's column.
+    @Test func insertingSpanningPutsSiblingNextToTheWholeColumn() throws {
+        let root = MockView(), launch = MockView(), rebrand = MockView(), legal = MockView(), lp = MockView()
+        var tree = SplitTree<MockView>(view: root)
+        tree = try tree.insertingEqualized(view: launch, at: root, direction: .down)
+        tree = try tree.insertingEqualized(view: rebrand, at: launch, direction: .down)
+        tree = try tree.insertingEqualized(view: legal, at: rebrand, direction: .right)
+        tree = try tree.insertingEqualized(view: lp, at: launch, spanning: [rebrand, legal], direction: .right)
+
+        let frames = layout(tree)
+        // lp spans launch's whole column: launch and the grandchildren below it
+        // (compared as a union, so it does not depend on which way y grows)
+        let column = frames[launch.id]!.union(frames[rebrand.id]!).union(frames[legal.id]!)
+        #expect(approx(frames[lp.id]!.minY, column.minY))
+        #expect(approx(frames[lp.id]!.maxY, column.maxY))
+        #expect(approx(frames[lp.id]!.height, column.height))
+        #expect(approx(frames[lp.id]!.minX, frames[launch.id]!.maxX))
+        // the grandchildren stay within launch's column
+        #expect(approx(frames[rebrand.id]!.minX, frames[launch.id]!.minX))
+        #expect(approx(frames[legal.id]!.maxX, frames[launch.id]!.maxX))
+        // root still spans the whole width
+        #expect(approx(frames[root.id]!.width, 900))
+    }
+
+    /// Making the grandchildren before or after the siblings gives the same layout.
+    @Test func insertingSpanningGivesTheSameLayoutInEitherOrder() throws {
+        func build(grandchildrenFirst: Bool) throws -> [CGRect] {
+            let v = (0..<6).map { _ in MockView() } // root, launch, lp, drive, rebrand, legal
+            var tree = SplitTree<MockView>(view: v[0])
+            tree = try tree.insertingEqualized(view: v[1], at: v[0], direction: .down)
+            func grandchildren() throws {
+                tree = try tree.insertingEqualized(view: v[4], at: v[1], spanning: [], direction: .down)
+                tree = try tree.insertingEqualized(view: v[5], at: v[4], spanning: [], direction: .right)
+            }
+            if grandchildrenFirst { try grandchildren() }
+            let launchColumn = grandchildrenFirst ? [v[4], v[5]] : []
+            tree = try tree.insertingEqualized(view: v[2], at: v[1], spanning: launchColumn, direction: .right)
+            tree = try tree.insertingEqualized(view: v[3], at: v[2], spanning: [], direction: .right)
+            if !grandchildrenFirst { try grandchildren() }
+            tree = tree.equalized() // equalize_splits
+            let frames = layout(tree)
+            return v.map { frames[$0.id]! }
+        }
+        let a = try build(grandchildrenFirst: true)
+        let b = try build(grandchildrenFirst: false)
+        for (x, y) in zip(a, b) {
+            #expect(approx(x.minX, y.minX) && approx(x.minY, y.minY) && approx(x.width, y.width) && approx(x.height, y.height))
+        }
+    }
+
+    @Test func insertingSpanningWithNothingElseIsAPlainSplit() throws {
+        let (tree, view1, _) = try makeHorizontalSplit()
+        let new1 = MockView(), new2 = MockView(), elsewhere = MockView()
+        let plain = try tree.insertingEqualized(view: new1, at: view1, direction: .down)
+        let spanned = try tree.insertingEqualized(view: new2, at: view1, spanning: [view1, elsewhere], direction: .down)
+        #expect(layout(plain)[new1.id] == layout(spanned)[new2.id])
+    }
+
+    @Test func insertingSpanningThrowsWhenTheAnchorIsMissing() throws {
+        let (tree, view1, _) = try makeHorizontalSplit()
+        do {
+            _ = try tree.inserting(view: MockView(), at: MockView(), spanning: [view1], direction: .right)
+            Issue.record("expected inserting(spanning:) to throw when the anchor is not in the tree")
+        } catch {
+            #expect(error is SplitTree<MockView>.SplitError)
+        }
+    }
+
+    /// The span covers the whole tree: the new view goes at the edge of the whole tree.
+    @Test func insertingSpanningTheWholeTreeSplitsAtTheRoot() throws {
+        let (tree, view1, view2) = try makeHorizontalSplit()
+        let newView = MockView()
+        let result = try tree.inserting(view: newView, at: view1, spanning: [view2], direction: .down)
+        guard case .split(let s) = result.root else { Issue.record("expected a split root"); return }
+        #expect(s.direction == .vertical)
+        #expect(s.right == .leaf(view: newView))
+        #expect(s.left == tree.root!)
+    }
+}

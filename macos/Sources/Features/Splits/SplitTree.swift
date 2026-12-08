@@ -181,6 +181,41 @@ extension SplitTree {
             .equalizingSegments(around: view, along: direction.splitDirection)
     }
 
+    /// Insert a new view next to the smallest subtree that contains `at` and every view in
+    /// `spanning` (Specter: AppleScript `split ... spanning`). The subtree becomes one side
+    /// of a new split, so the new view spans the whole height (`left`/`right`) or width
+    /// (`up`/`down`) of that subtree instead of only `at`. Views in `spanning` that are not in
+    /// this tree are ignored; with none left this is `inserting(view:at:direction:)`.
+    /// This will always reset the zoomed state of the tree.
+    func inserting(view: ViewType, at: ViewType, spanning: [ViewType], direction: NewDirection) throws -> Self {
+        guard let root else { throw SplitError.viewNotFound }
+        guard let anchor = root.path(to: .leaf(view: at)) else { throw SplitError.viewNotFound }
+        var common = anchor.path
+        for other in spanning {
+            guard let path = root.path(to: .leaf(view: other)) else { continue }
+            var n = 0
+            while n < common.count, n < path.path.count, common[n] == path.path[n] { n += 1 }
+            common = Array(common.prefix(n))
+        }
+        let target = Path(path: common)
+        guard let existingNode = root.node(at: target) else { throw SplitError.viewNotFound }
+        let newNode: Node = .leaf(view: view)
+        let newViewFirst = direction == .left || direction == .up
+        let newSplit: Node = .split(.init(
+            direction: direction.splitDirection,
+            ratio: 0.5,
+            left: newViewFirst ? newNode : existingNode,
+            right: newViewFirst ? existingNode : newNode))
+        return .init(root: try root.replacingNode(at: target, with: newSplit), zoomed: nil)
+    }
+
+    /// `inserting(view:at:spanning:direction:)`, then even out the run of splits that
+    /// contains the new view, like `insertingEqualized(view:at:direction:)`.
+    func insertingEqualized(view: ViewType, at: ViewType, spanning: [ViewType], direction: NewDirection) throws -> Self {
+        try inserting(view: view, at: at, spanning: spanning, direction: direction)
+            .equalizingSegments(around: view, along: direction.splitDirection)
+    }
+
     /// Even out the run of `direction` splits directly above `view` (see
     /// `Node.equalizingRun(at:along:)`). If the split directly above `view` is not in
     /// `direction`, or `view` is not in the tree, the tree is unchanged.
