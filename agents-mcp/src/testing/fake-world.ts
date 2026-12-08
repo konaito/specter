@@ -187,6 +187,8 @@ export function fakeWorld(opts: FakeOptions = {}) {
       removePane(terminalId);
       for (const [pid, tty] of paneOfPid) if (tty === t?.tty) alive.delete(pid);
     },
+    // 本物のペイン（test/layout-live.ts）で、そのペインの tty に子のセッションを起こす
+    startSessionAt: (sessionId: string, name: string, cwd: string, tty: string) => startSession(sessionId, name, cwd, tty),
     rename(sessionId: string, name: string) { const s = sessions.get(sessionId); if (s) s.name = name; },
     advance(ms: number) { now += ms; tick(); },
     paneOf: (pid: number) => paneOfPid.get(pid),
