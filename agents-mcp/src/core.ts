@@ -257,7 +257,7 @@ export function createCore(w: World) {
     const now = w.now();
     if (cur && cur.closedAt === undefined && cur.host === own.host && cur.terminalId === termId && cur.tty === tty
       && (!own.name || cur.name === own.name)
-      && !(sessions && predecessors(reg0, cur, termId, sessions).length)) {
+      && !(sessions && toAdopt(reg0, cur, termId, sessions, now).length)) {
       return { rec: structuredClone(cur), session: own, terms };
     }
     // 子の数の上限を見るのにペインの一覧が要るので、ロックの外で先に取っておく
@@ -304,14 +304,23 @@ export function createCore(w: World) {
   // 子の数の上限（I5）を超えるときは、その相手からは移さない（whoami で知らせる）。
   // 子は system prompt に前の親の名前を持っているので、新しい宛先は人か新しい親が SendMessage で知らせる。MCP からは送れない。
   let notice: string | null = null;
+  // 上限で断った相手と時刻。断った相手は閉じないので、覚えておかないと道具を呼ぶたびにロックを取って agents.json を書き直す。
+  // close_child で枠が空いたとき（refused を空にする）か、REFUSE_RETRY_MS が過ぎたときに、もう一度試す。
+  const refused = new Map<string, number>();
+  const REFUSE_RETRY_MS = 60000;
+  const toAdopt = (reg: Registry, r: AgentRecord, termId: string, sessions: Map<string, SessionInfo>, now: number) =>
+    predecessors(reg, r, termId, sessions).filter((p) => !(refused.has(p.sessionId) && now - refused.get(p.sessionId)! < REFUSE_RETRY_MS));
   function adopt(reg: Registry, r: AgentRecord, termId: string, sessions: Map<string, SessionInfo>, terms: () => Term[], now: number): void {
     const at = new Date(now).toISOString();
-    for (const p of predecessors(reg, r, termId, sessions)) {
+    for (const p of toAdopt(reg, r, termId, sessions, now)) {
       const union = [...new Set([...r.children, ...p.children])];
       if (slotKids({ ...r, children: union }, reg, sessions, terms).kids.length > MAX_CHILDREN) {
-        notice = `前のセッション ${p.name}（sessionId ${sid8(p.sessionId)}…）の子を引き継ぐと、子の数の上限（${MAX_CHILDREN}）を超えるので引き継がなかった。終わった子を close_child で閉じてから、もう一度道具を呼ぶと引き継ぐ。`;
+        // 案内は最初に断ったときだけ出す
+        if (!refused.has(p.sessionId)) notice = `前のセッション ${p.name}（sessionId ${sid8(p.sessionId)}…）の子を引き継ぐと、子の数の上限（${MAX_CHILDREN}）を超えるので引き継がなかった。終わった子を close_child で閉じてから、もう一度道具を呼ぶと引き継ぐ。`;
+        refused.set(p.sessionId, now);
         continue;
       }
+      refused.delete(p.sessionId);
       const moved = p.children.filter((id) => reg.agents[id]);
       for (const id of moved) {
         reg.agents[id].parent = r.sessionId;
@@ -602,6 +611,7 @@ export function createCore(w: World) {
     // 3. 閉じたことだけを、ロックの中で sessionId を指して書く
     const at = new Date(w.now()).toISOString();
     store.update((reg) => { for (const t of targets) { const x = reg.agents[t.sessionId]; if (x) x.closedAt = at; } });
+    refused.clear(); // 枠が空いたので、上限で断った引き継ぎをもう一度試す
     const closed = { names: targets.map((t) => t.name), ids, parentTerm };
     // 閉じた子の親のペイン（無ければ自分のペイン）があるタブの幅をそろえる
     const equalized = equalizeAfterClose(closed.ids, [closed.parentTerm, self.rec.terminalId].filter((x): x is string => !!x));

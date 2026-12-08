@@ -41,6 +41,7 @@ test("引き継ぎ: 根が終わった同じペインで開いた新しいセッ
   expect(reg.agents[grand.sessionId].parent).toBe(kid.sessionId);
   // 新しい根から子孫を閉じられる（12-02 は close_child も inspect_agent も断られた）
   expect(core.inspectAgent({ name: "grand" })).toContain("（子孫）");
+  expect(core.closeChild({ name: "kid", recursive: true })).toContain("閉じた: grand, kid");
 });
 
 test("引き継ぎ: 最初の道具の返り値に、前のセッションの名前と、新しい宛先を知らせる子の名前を出す（1回だけ）", () => {
@@ -164,4 +165,37 @@ test("位置関係: list_tree は各エージェントに、自分から見た�
   expect(t).toMatch(/grand .*（あなたの子）/);
   const w = createCore(f.worldAs(fresh)).whoami();
   expect(w).toMatch(/└ 孫 grand \[/);
+});
+
+test("引き継ぎ: 子の数の上限を超えるときは引き継がず、案内は1回だけ。断った後は道具を呼んでも agents.json を書き直さない。close_child で枠が空けば引き継ぐ", () => {
+  const { statSync } = require("node:fs") as typeof import("node:fs");
+  const { join } = require("node:path") as typeof import("node:path");
+  const f = fakeWorld({ maxChildren: 1 });
+  const root = f.openRoot("meta-old");
+  const rootCore = createCore(f.worldAs(root));
+  const k1 = rootCore.spawnChild(rootCore.resolveSelf(), { title: "k1", task: "x", name: "k1" }).rec;
+  f.advance(60000);
+  // 根が生きている間に同じペインで開いたセッション（fork）が、自分の子を1人作る
+  const fresh = f.openFork(rootCore.resolveSelf().rec.tty, "meta-new");
+  const core = createCore(f.worldAs(fresh));
+  const k2 = core.spawnChild(core.resolveSelf(), { title: "k2", task: "x", name: "k2" }).rec;
+  f.advance(60000);
+  f.exitSession(root.sessionId);
+  // 引き継ぐと2人になり、上限1を超えるので断る
+  expect(core.resolveSelf().rec.children).toEqual([k2.sessionId]);
+  expect(core.takeNotice()).toContain("上限");
+  const file = join(f.stateDir, "agents.json");
+  const before = statSync(file, { bigint: true });
+  core.whoami();
+  core.setStatus({ state: "working", note: "n" });
+  expect(core.takeNotice()).toBeNull();
+  const after = statSync(file, { bigint: true });
+  expect(`${after.ino}:${after.mtimeNs}`).toBe(`${before.ino}:${before.mtimeNs}`);
+  // どの子も2つの親に入っていない
+  const reg = core.store.load();
+  for (const id of [k1.sessionId, k2.sessionId]) expect(Object.values(reg.agents).filter((a) => a.children.includes(id)).length).toBe(1);
+  // 自分の子を閉じると枠が空き、次の呼び出しで引き継ぐ
+  core.closeChild({ name: "k2" });
+  expect(core.resolveSelf().rec.children).toContain(k1.sessionId);
+  expect(core.store.load().agents[k1.sessionId].parent).toBe(fresh.sessionId);
 });

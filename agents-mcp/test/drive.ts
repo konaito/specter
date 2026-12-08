@@ -7,11 +7,14 @@
 // 判定（どれかが外れたら exit 1）:
 //   中: 4つとも isError でない／whoami の1行目が「名前: 」で始まる／set_status の後に状態のファイルができ、中身が送った値／本物の ~/.specter/status に送った値が無い
 //   外: tools/list が出ない（tools の機能を名乗らない）
+//   親の交代（中のみ）: 自分のペインに終わった根の記録と、その子（動いている別のセッション）を置いた合成のレジストリで MCP を起こし、
+//     instructions の頭が「注意: 」／1回目の set_status の返り値の頭が「引き継ぎ: 」／2回目には付かない／子の parent が自分になる
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { readClaudeSessions } from "../src/claude-host.ts";
 
 const out = process.argv[2];
 if (!out) { console.error("使い方: drive.ts <証拠のディレクトリ> [--registry <agents.json>]"); process.exit(64); }
@@ -59,8 +62,40 @@ if (!inSpecter) {
   check("set_status: 状態のファイルに送った値がある", st?.note === note && st?.state === "working", stFile);
   const insp = await call("inspect_agent", { name: me, tail: 5 });
   check("inspect_agent: 自分の申告に送った値が出る", insp.includes(note));
+  await client.close();
+
+  // 親の交代: index.ts の配線（起動時の instructions と、最初の道具の返り値の頭）を、エージェントと同じ stdio で確かめる
+  const mine = JSON.parse(readFileSync(join(stateDir, "agents.json"), "utf8")).agents[sid];
+  const kid = [...readClaudeSessions().values()].find((x) => x.sessionId !== sid);
+  if (!mine?.terminalId || !kid) {
+    check("adopt: 合成のレジストリを作れる", false, `自分の記録 ${!!mine?.terminalId}、動いている別のセッション ${!!kid}`);
+  } else {
+    const adoptDir = mkdtempSync(join(tmpdir(), "verify-specter-state.adopt."));
+    const dead = "dead0000-0000-4000-8000-000000000000";
+    const at = new Date(Date.now() - 3600000).toISOString();
+    const base = { task: "", cwd: "/", permissionMode: "default", host: "claude", createdAt: at, title: "verify" };
+    writeFileSync(join(adoptDir, "agents.json"), JSON.stringify({ version: 1, agents: {
+      [dead]: { ...base, sessionId: dead, name: "verify-old-root", parent: null, children: [kid.sessionId], depth: 0, terminalId: mine.terminalId, tty: mine.tty },
+      [kid.sessionId]: { ...base, sessionId: kid.sessionId, name: "verify-kid", parent: dead, children: [], depth: 1, terminalId: "VERIFY-KID", tty: "" },
+    } }));
+    const c2 = new Client({ name: "verify-specter-adopt", version: "0" });
+    await c2.connect(new StdioClientTransport({ command: process.execPath, args: ["run", join(import.meta.dir, "..", "src", "index.ts")], env: { ...env, SPECTER_AGENTS_STATE_DIR: adoptDir }, stderr: "inherit" }));
+    const ins = c2.getInstructions() ?? "";
+    writeFileSync(join(out, "adopt-instructions.txt"), ins);
+    check("adopt: instructions の頭が「注意: 」で、前のセッションの名前がある", ins.startsWith("注意: ") && ins.includes("verify-old-root"), ins.split("\n")[0].slice(0, 80));
+    const t1: any = await c2.callTool({ name: "set_status", arguments: { state: "working", note: "verify-adopt" } });
+    const t2: any = await c2.callTool({ name: "set_status", arguments: { state: "working", note: "verify-adopt" } });
+    const s1 = String(t1.content?.[0]?.text ?? ""), s2 = String(t2.content?.[0]?.text ?? "");
+    writeFileSync(join(out, "adopt-first-call.txt"), s1);
+    check("adopt: 1回目の返り値の頭が「引き継ぎ: 」で、知らせる子の名前がある", !t1.isError && s1.startsWith("引き継ぎ: ") && s1.includes("知らせる相手: verify-kid"), s1.split("\n")[0].slice(0, 80));
+    check("adopt: 2回目の返り値には付かない", !t2.isError && s2.startsWith("状態を残した: "), s2.slice(0, 60));
+    const after = JSON.parse(readFileSync(join(adoptDir, "agents.json"), "utf8")).agents;
+    check("adopt: 子の parent が自分になり、前の根は子なしで閉じた", after[kid.sessionId]?.parent === sid && after[dead]?.children.length === 0 && !!after[dead]?.closedAt);
+    await c2.close();
+    rmSync(adoptDir, { recursive: true, force: true });
+  }
 }
-await client.close();
+if (!inSpecter) await client.close();
 
 // 本物の ~/.specter は他の MCP も書くので mtime では見ない。送った値が本物の状態のファイルに無いことを見る
 const realStatus = join(homedir(), ".specter", "status");
