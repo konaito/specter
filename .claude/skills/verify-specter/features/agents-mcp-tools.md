@@ -4,8 +4,9 @@ specter-agents は、Specter の中の Claude Code に、分割ペインへ子�
 
 ## Sub-features
 
-- `whoami`: 名前、深さと上限、親、子、あと何人作れるか
-- `list_tree`: ツリー全体と各エージェントの状態（busy、idle、starting、exited、closed）
+- `whoami`: 名前、深さと上限、親、子と孫、あと何人作れるか。同じペインの前のセッションから子を引き継いだときは、その案内と、新しい宛先を知らせる子の名前
+- `list_tree`: ツリー全体と各エージェントの状態（busy、idle、starting、exited、closed）と、自分から見た続き柄（親、兄弟、子、孫など）
+- MCP の instructions: 起動時に、同じペインの前のセッションの子が動いていれば、頭に「whoami を呼ぶ」案内が付く（道具を呼ぶ前でも分かるように）
 - `set_status`: 自分の状態を残す（status/<sessionId>.json に書く）
 - `inspect_agent`: 会話記録の最新部分と本人の申告
 - 呼ばないもの: `spawn_child`、`close_child`、`focus_agent`

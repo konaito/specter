@@ -5,8 +5,9 @@
 ## Sub-features
 
 - 不具合7件の property test（931f7e5 が2件、41f94ee、f5b91d7、3dff95e、f178c55、f28de85）と、名前の重なり（c6622d7）の例のテスト（src/root-name.test.ts）
-- 逆パッチ8件（agents-mcp/test/reverts/*.patch）で、それぞれのテストが落ちること
-- ツリーの不変条件（I1〜I12）の乱数・網羅の検査。I1〜I5 の乱数の列には fork も入る
+- 親の交代（src/adopt.test.ts）。ペインの claude が終わった後、同じペインで開いた別の sessionId のセッションが、前のセッションの子を引き継ぐ。前のセッションが生きていれば fork として扱い、引き継がない。古い版（733bf61a4）の core.ts を git から取り出して、同じレジストリを読み書きさせる互換のテストも入る
+- 逆パッチ10件（agents-mcp/test/reverts/*.patch）で、それぞれのテストが落ちること。引き継ぎの2件（adopt、adopt-fastpath）を含む
+- ツリーの不変条件（I1〜I12）の乱数・網羅の検査。I1〜I5 の乱数の列には fork と親の交代（開き直しと resume）も入る
 - 深さの上限（agents-mcp/src/depth.test.ts）。既定は2で、孫（深さ2）の spawn_child は断られる。whoami は「深さ: n / 上限 2」と出す
 - I4〜I9 は 2026-12-05 に直し、反例を再現するテストを test に戻した。直し方は docs/03-agents-mcp.md の「ツリーの不変条件を守るための決まり」にある
 - 成り立たない不変条件（I11 の旧版、41f94eea0 の読み方）の反例。test.failing で残してある
@@ -22,10 +23,12 @@ Preconditions:
 - agents-mcp/src に未コミットの変更が無い。
 
 - **テスト。** `scripts/agents_mcp.sh`。最後の行が `bun test exit=0  typecheck exit=0`。
-- **逆パッチ。** `OUT=<dir> scripts/mcp_revert.sh`。`<dir>/mcp-revert/revert-check.tsv` の reverted_fails と clean_passes が全部 yes、最後の行が `patches=8`。
+- **逆パッチ。** `OUT=<dir> scripts/mcp_revert.sh`。`<dir>/mcp-revert/revert-check.tsv` の reverted_fails と clean_passes が全部 yes、最後の行が `patches=10`。
 
 ## Gotchas
 
 - test.failing の反例テストが「passed」で落ちたら、反例が直った印。テストの failing を外し、台帳の分類を書き換える。
 - 逆パッチが当たらなくなったら（コードを動かした）、同じ不具合を入れ直す形でパッチを作り直す。`git diff --relative` を agents-mcp の中で取り、1行目に `# test: <テスト名>` を足す。
 - I1〜I5 の網羅（長さ3まで、4,369列）は数十秒かかる。
+- 引き継ぎを本物のレジストリの写しで再生するときは `agents-mcp/test/adopt-replay.ts` を使う。stateDir が `~/.specter` なら止まる。spawn・close・focus は呼ばれたら止まる。
+- 古い版との互換のテストは git の履歴（733bf61a4）を読む。浅い clone では落ちる。
