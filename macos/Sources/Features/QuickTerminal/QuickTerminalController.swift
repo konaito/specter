@@ -315,11 +315,12 @@ class QuickTerminalController: BaseTerminalController {
         at oldView: Ghostty.SurfaceView,
         direction: SplitTree<Ghostty.SurfaceView>.NewDirection,
         baseConfig config: Ghostty.SurfaceConfiguration? = nil,
-        atRoot: Bool = false
+        atRoot: Bool = false,
+        spanning: [Ghostty.SurfaceView] = []
     ) -> Ghostty.SurfaceView? {
         var config = config ?? Ghostty.SurfaceConfiguration()
         config.environmentVariables["GHOSTTY_QUICK_TERMINAL"] = "1"
-        return super.newSplit(at: oldView, direction: direction, baseConfig: config, atRoot: atRoot)
+        return super.newSplit(at: oldView, direction: direction, baseConfig: config, atRoot: atRoot, spanning: spanning)
     }
 
     // MARK: Methods
