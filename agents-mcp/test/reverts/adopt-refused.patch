@@ -1,0 +1,14 @@
+# test: 上限を超えるときは引き継がず
+diff --git a/src/core.ts b/src/core.ts
+index 96b61401d..4667ddf84 100644
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -307,7 +307,7 @@ export function createCore(w: World) {
+   // 上限で断った相手と時刻。断った相手は閉じないので、覚えておかないと道具を呼ぶたびにロックを取って agents.json を書き直す。
+   // close_child で枠が空いたとき（refused を空にする）か、REFUSE_RETRY_MS が過ぎたときに、もう一度試す。
+   const refused = new Map<string, number>();
+-  const REFUSE_RETRY_MS = 60000;
++  const REFUSE_RETRY_MS = 0;
+   const toAdopt = (reg: Registry, r: AgentRecord, termId: string, sessions: Map<string, SessionInfo>, now: number) =>
+     predecessors(reg, r, termId, sessions).filter((p) => !(refused.has(p.sessionId) && now - refused.get(p.sessionId)! < REFUSE_RETRY_MS));
+   function adopt(reg: Registry, r: AgentRecord, termId: string, sessions: Map<string, SessionInfo>, terms: () => Term[], now: number): void {

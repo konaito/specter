@@ -22,11 +22,15 @@ Preconditions:
 - Specter のペインの中の Claude Code から走らせる。
 - bun と agents-mcp/node_modules がある（agents_mcp.sh が無ければ入れる）。
 
-- **stdio で4つの道具を呼ぶ。** `OUT=<dir> scripts/mcp_drive.sh`。`<dir>/mcp-drive/checks.tsv` が全部 true で、最後の行が `drive: 8/8 OK (Specter の中)`。
+- **stdio で4つの道具を呼ぶ。** `OUT=<dir> scripts/mcp_drive.sh`。`<dir>/mcp-drive/checks.tsv` が全部 true で、最後の行が `drive: 12/12 OK (Specter の中)`。
   - whoami の1行目が `名前: ` で始まる
   - set_status で送った値が、一時ディレクトリの `status/<自分の sessionId>.json` にある（副作用）
   - inspect_agent の「本人の申告」に、その値が出る
   - 本物の `~/.specter/status` に、その値が無い
+- **親の交代（同じ drive の後半）。** 自分のペインに終わった根 `verify-old-root` と、その子 `verify-kid`（動いている別のセッションの sessionId）を置いた合成のレジストリで、MCP をもう1つ stdio で起こす。`checks.tsv` の `adopt:` の4行が true。
+  - instructions の頭が `注意: ` で、`verify-old-root` がある（`mcp-drive/adopt-instructions.txt`）
+  - 1回目の set_status の返り値の頭が `引き継ぎ: ` で、`知らせる相手: verify-kid` がある（`mcp-drive/adopt-first-call.txt`）。2回目には付かない
+  - 合成のレジストリで、子の parent が自分になり、前の根は子なしで閉じている
 
 ## Gotchas
 
