@@ -105,9 +105,11 @@ export function splitWith(p: Parameters<World["split"]>[0], run: (script: string
   return { id, tty, equalized: eq === "true", narrowed };
 }
 
-// osascript の構文エラー（文のコンパイルで落ちた）。例: "68:77: syntax error: …が見つかりました。 (-2741)"
+// 文のコンパイルで落ちた（何も実行されていない）。文言は osascript と osacompile、言語で変わるので、番号で見る。
+// -2740 は errOSASyntaxError、-2741 は errOSASyntaxTypeError。-2753（未定義の変数）などの実行時のエラーは含めない。
+// 例: "68:77: syntax error: …が見つかりました。 (-2741)"、"…:11: error: Expected end of line, etc. but found identifier. (-2741)"
 export function isSyntaxError(e: unknown): boolean {
-  return /syntax error:[\s\S]*\(-27\d\d\)/.test(e instanceof Error ? e.message : String(e));
+  return /\(-274[01]\)\s*$/m.test(e instanceof Error ? e.message : String(e));
 }
 
 export function osa(script: string, timeoutMs = 15000): string {

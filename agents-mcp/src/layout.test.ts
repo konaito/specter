@@ -133,6 +133,12 @@ test("spanning: 古い Specter.app で構文エラーになったときだけ、
   // 実行時のエラー（ペインが無いなど）は割り直さない。割り直すと2枚割れうる
   const runtime = () => { throw new Error("AppleScript が失敗した: 112:150: execution error: terminal id \"A\" を取り出すことはできません。 (-1728)"); };
   expect(() => splitWith(p, runtime)).toThrow(/-1728/);
+  // osacompile や英語の文言でも、コンパイルエラーの番号で見分ける（2026-12-09、本人の Specter.app の用語で osacompile した出力）
+  const english = "AppleScript が失敗した: /tmp/span.applescript:11: error: Expected end of line, etc. but found identifier. (-2741)";
+  scripts.length = 0;
+  expect(splitWith(p, (s) => { scripts.push(s); if (s.includes("spanning")) throw new Error(english); return "T9\t/dev/ttys009\ttrue"; }).narrowed).toBe(true);
+  // 実行時の -2753（未定義の変数）は割り直さない
+  expect(() => splitWith(p, () => { throw new Error("AppleScript が失敗した: 1:2: execution error: 変数 sp は定義されていません。 (-2753)"); })).toThrow(/-2753/);
   // span が無いときの構文エラーも割り直さない
   expect(() => splitWith({ ...p, span: [] }, () => { throw new Error(OLD_APP_ERROR); })).toThrow(/-2741/);
 });

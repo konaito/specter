@@ -42,13 +42,15 @@ osa(`tell application id "${bundle}" to new window`);
 Bun.sleepSync(1500);
 const rootTerm = realTerms().find((t) => !before.has(t.id));
 if (!rootTerm) throw new Error("新しい窓のペインが見つからない");
-osa(`tell application id "${bundle}" to input text ${asStr(paneLoop("root") + "\n")} to (first terminal whose id is ${asStr(rootTerm.id)})`);
+// input text は貼り付けなので、改行は send key で確定させる（シェルの bracketed paste で改行が確定しないことがある）
+osa(`tell application id "${bundle}" to input text ${asStr(paneLoop("root"))} to (first terminal whose id is ${asStr(rootTerm.id)})`);
+osa(`tell application id "${bundle}" to send key "enter" to (first terminal whose id is ${asStr(rootTerm.id)})`);
 
 const f = fakeWorld({ maxChildren: 4 });
 const fakeSleep = f.world.sleep;
 Object.assign(f.world, {
   terminals: realTerms,
-  childCommand: (p: { sessionId: string; name: string }) => `: --session-id ${p.sessionId} --name ${p.name}; ${paneLoop(p.name)}`,
+  childCommand: (p: { sessionId: string; name: string }) => `: --session-id ${p.sessionId} --name ${p.name} ; ${paneLoop(p.name)}`,
   split: (p: Parameters<typeof f.world.split>[0]) => {
     const r = splitWith(p, osa, bundle);
     const sid = /--session-id (\S+)/.exec(p.command)![1];
