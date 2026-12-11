@@ -149,11 +149,14 @@ final class ScriptTerminal: NSObject {
             return nil
         }
 
+        // A script split (spawn_child) must not take focus away from whatever pane the
+        // user is typing in. Key-bound splits still focus the new pane.
         guard let newView = controller.newSplit(
             at: surfaceView,
             direction: direction,
             baseConfig: baseConfig,
-            spanning: spanning
+            spanning: spanning,
+            focus: false
         ) else {
             command.scriptErrorNumber = errAEEventFailed
             command.scriptErrorString = "Failed to create split."
