@@ -4,10 +4,13 @@
 #   test_bundle.sh start [<ビルドした .app>]   写して bundle ID を jp.fybe.specter.verify に変え、ad-hoc で署名し、open -g -n で起動する。
 #                                              最後の行に pid を出す。.app を省くと worktree の macos/build/ReleaseLocal/Ghostty.app。
 #   test_bundle.sh stop <pid>                  pid を指定して止め、/tmp の複製を消す。
+#   test_bundle.sh unregister                  worktree の macos/build と /tmp の複製の .app を LaunchServices から外す。
 #
 # Swift だけを直したときは、zig のビルドを省ける。本体の checkout の macos/GhosttyKit.xcframework と zig-out/share を
 # worktree に写し（どちらも gitignore 済み）、macos で xcodebuild -configuration ReleaseLocal SYMROOT="$PWD/build" を走らせる。
 # 写してよいのは、本体の xcframework を作った後に src、include、build.zig、pkg が変わっていないときだけ（git log で見る）。
+# 素の xcodebuild は、bundle ID が jp.fybe.specter のままの macos/build/ReleaseLocal/Ghostty.app を LaunchServices に登録する
+# （build-specter.sh は最後に外している）。試験が終わったら stop の後に `test_bundle.sh unregister` で外す。
 source "$(dirname "$0")/lib.sh"
 BUNDLE_ID=jp.fybe.specter.verify
 DIR=/tmp/specter-verify-test-bundle
@@ -49,8 +52,17 @@ case "${1:-}" in
     rm -rf "$DIR"
     echo "stopped $PID" >&2
     ;;
+  unregister)
+    # worktree のビルド成果物と試験用の複製を LaunchServices から外す
+    LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    "$LSREGISTER" -dump 2>/dev/null | sed -nE 's/^path: +(.*\.app) \(0x[0-9a-f]+\)$/\1/p' | sort -u |
+      grep -E "^($WT/macos/build/|/private$DIR/|$DIR/)" | while read -r app; do
+        "$LSREGISTER" -u "$app" 2>/dev/null
+        echo "unregistered: $app" >&2
+      done
+    ;;
   *)
-    echo "使い方: $0 start [<.app>] | stop <pid>" >&2
+    echo "使い方: $0 start [<.app>] | stop <pid> | unregister" >&2
     exit 2
     ;;
 esac
