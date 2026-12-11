@@ -32,6 +32,7 @@ Ghostty は Sparkle で公式の配布先から更新を取る。そのままだ
 必要なもの
 - Zig 0.17.0 以上。`build.zig.zon` の `minimum_zig_version` で決まる。今は Homebrew の zig 0.17.1 を使っている
 - Xcode。Xcode 27.0 で ReleaseLocal のビルドが通った
+- Xcode の Metal Toolchain。シェーダー（`src/renderer/shaders/shaders.metal`）を作るときに要る。Xcode 26 以降は別に入れる部品で、`xcodebuild -showComponent MetalToolchain` で入っているかを見られ、`xcodebuild -downloadComponent MetalToolchain` で入る。`.zig-cache` に前に作ったシェーダーが残っていると要らないので、新しい checkout（`specter update` の release）で初めて落ちることがある
 - uv。アイコンを作り直すときだけ使う
 
 手順
@@ -77,13 +78,7 @@ env -i HOME=$HOME USER=$USER LOGNAME=$USER PATH=/usr/bin:/bin:/usr/sbin:/sbin /u
 
 ## upstream への追従
 
-ベースは `v1.4.0` タグで、改名の変更はローカルブランチ `specter` にある。新しい版に追従する手順は次のとおり。
-
-```sh
-cd ~/Documents/specter
-git fetch --unshallow --tags origin   # clone は --depth 1 なので、最初の1回は --unshallow が要る
-git rebase --onto <新しいタグ> v1.4.0 specter
-```
+本家からはリリースのタグだけを、rebase ではなくマージで取り込む。手順と `specter update` の動きは [07-update.md](07-update.md) にある。
 
 競合したら、上の「改名で変えた箇所」の表を見て直す。直したあとは次を確かめる。
 
