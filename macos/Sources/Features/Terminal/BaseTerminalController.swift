@@ -285,7 +285,7 @@ class BaseTerminalController: NSWindowController,
     ///
     /// When `focus` is false (AppleScript `split`), focus stays where it was: the surface
     /// that was the first responder before the split gets it back after the tree change,
-    /// and undo/redo do not move focus to the split surface.
+    /// and after undo and redo.
     @discardableResult
     func newSplit(
         at oldView: Ghostty.SurfaceView,
@@ -343,6 +343,8 @@ class BaseTerminalController: NSWindowController,
             // Changing the split tree can drop the first responder (see Ghostty.moveFocus),
             // so give it back to the surface that had it, like removeSurfaceNode does. A
             // non-surface first responder (search field, tab title editor) is left alone.
+            // Passing the same surface as moveFocusFrom makes undo (which removes the new
+            // surface and drops the first responder again) return focus there too.
             let keep: Ghostty.SurfaceView? = if let focusedSurface,
                 window?.firstResponder === focusedSurface {
                 focusedSurface
@@ -352,6 +354,7 @@ class BaseTerminalController: NSWindowController,
             replaceSurfaceTree(
                 newTree,
                 moveFocusTo: keep,
+                moveFocusFrom: keep,
                 undoAction: "New Split")
         }
 

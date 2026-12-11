@@ -39,7 +39,18 @@ const axFocused = () => {
 
 const tell = (body: string) => osa(`tell application id "${bundle}"\n${body}\nend tell`);
 const term = (id: string) => `(first terminal whose id is ${asStr(id)})`;
-const front = () => Bun.spawnSync(["lsappinfo", "front"]).stdout.toString().trim();
+// lsappinfo front は ASN:0x0-0x2d25d23:、find は ASN:0x0-0x5e14e0f-"Specter": と書式が違うので、ASN:0x..-0x.. だけを取り出して比べる
+const asn = (s: string) => s.match(/ASN:0x[0-9a-f]+-0x[0-9a-f]+/g) ?? [];
+const front = () => {
+  const a = asn(Bun.spawnSync(["lsappinfo", "front"]).stdout.toString());
+  if (a.length !== 1) throw new Error(`lsappinfo front の ASN が読めない: ${a.join(",")}`);
+  return a[0];
+};
+// 前面の判定は「試験用 app が前面に出ていない」で見る。本人が作業中に別のアプリへ移ることがあるので、前後の一致では見ない
+const testAsns = asn(Bun.spawnSync(["lsappinfo", "find", `bundleid=${bundle}`]).stdout.toString());
+if (testAsns.length !== 1) throw new Error(`試験用 app の ASN が1つに決まらない: ${testAsns.join(",")}`);
+const testAsn = testAsns[0];
+const notTest = (f: string) => f !== testAsn;
 const settle = () => Bun.sleepSync(1000); // moveFocus は main の async と 50ms 刻みの再試行で動くので待つ
 const markPane = (id: string) => {
   tell(`input text ${asStr(`printf "PANE=%s\\n" ${id}`)} to ${term(id)}\nsend key "enter" to ${term(id)}`);
@@ -88,7 +99,7 @@ Bun.sleepSync(2000);
   note(`a\tsplit\t${before}\t->new\t${t2}\tfocused\t${after}\tax\t${axStr(ax)}`);
   check("a: 割られたペインにフォーカスが残る（focused terminal）", after === before, `before=${before} new=${t2} after=${after}`);
   check("a: 割られたペインにフォーカスが残る（AX の first responder）", ax.mark === before, `before=${before} ax=${axStr(ax)}`);
-  check("a: 前面のアプリが変わらない", front() === fBefore, `${fBefore} -> ${front()}`);
+  check("a: 試験用 app が前面に出ない", notTest(front()), `${fBefore} -> ${front()} test=${testAsn}`);
 }
 
 // b. 同じタブの別ペインにフォーカスがある → そのペインのまま
@@ -108,7 +119,7 @@ Bun.sleepSync(2000);
   check("b: 前提 goto_split でフォーカスが割る先と別のペインにある", focused !== target && focused !== was, `was=${was} focused=${focused} target=${target}`);
   check("b: 別のペインのフォーカスが動かない（focused terminal）", after === focused, `before=${focused} new=${t3} after=${after}`);
   check("b: 別のペインのフォーカスが動かない（AX の first responder）", ax.mark === focused, `before=${focused} ax=${axStr(ax)}`);
-  check("b: 前面のアプリが変わらない", front() === fBefore, `${fBefore} -> ${front()}`);
+  check("b: 試験用 app が前面に出ない", notTest(front()), `${fBefore} -> ${front()} test=${testAsn}`);
 }
 
 // c. 別のタブ（選ばれていないタブ）のペインを割る → 選ばれたタブ、両方のタブのフォーカス、前面のアプリが変わらない
@@ -140,7 +151,7 @@ Bun.sleepSync(2000);
   check("c: 選ばれたタブのフォーカスが動かない（focused terminal）", f2b === f2, `${f2} -> ${f2b}`);
   check("c: 選ばれたタブのフォーカスが動かない（AX の first responder）", ax.mark === f2, `${f2} -> ${axStr(ax)}`);
   check("c: 割ったタブのフォーカスが動かない（focused terminal）", f1b === f1, `${f1} -> ${f1b} new=${t4}`);
-  check("c: split の前後で前面のアプリが変わらない", front() === fBefore, `${fBefore} -> ${front()}`);
+  check("c: 試験用 app が前面に出ない", notTest(front()), `${fBefore} -> ${front()} test=${testAsn}`);
 
   // d. キー操作の分割（new_split のアクション）→ 新しいペインへフォーカスが移る
   const ids = new Set(terminalsIn(tab2));
@@ -156,8 +167,27 @@ Bun.sleepSync(2000);
   check("d: new_split で新しいペインへフォーカスが移る（AX の first responder）", newIds.length === 1 && axd.mark === newIds[0], `new=${newIds.join(",")} ax=${axStr(axd)}`);
 }
 
+// e. AppleScript の split を undo、redo しても、フォーカスは割る前のペインのまま（first responder が外れない）
+{
+  const tab = selectedTab();
+  const f = focusedIn(tab);
+  const t5 = split(f);
+  settle();
+  action(f, "undo");
+  settle();
+  const afterUndo = terminalsIn(tab);
+  const axu = axFocused();
+  action(f, "redo");
+  settle();
+  const afterRedo = terminalsIn(tab);
+  const axr = axFocused();
+  note(`e\tsplit\t${f}\t->new\t${t5}\tundo\tgone=${!afterUndo.includes(t5)}\tax\t${axStr(axu)}\tredo\tback=${afterRedo.includes(t5)}\tax\t${axStr(axr)}`);
+  check("e: undo で新しいペインが消え、フォーカスは割る前のペイン（AX の first responder）", !afterUndo.includes(t5) && axu.mark === f, `new=${t5} ax=${axStr(axu)} f=${f}`);
+  check("e: redo で新しいペインが戻り、フォーカスは割る前のペイン（AX の first responder）", afterRedo.includes(t5) && axr.mark === f, `new=${t5} ax=${axStr(axr)} f=${f}`);
+}
+
 note(`front_end\t${front()}`);
-check("全体: 前面のアプリが最初と同じ", front() === front0, `${front0} -> ${front()}`);
+check("全体: 試験用 app が前面に出ていない", notTest(front()), `${front0} -> ${front()} test=${testAsn}`);
 writeFileSync(join(out, "focus-log.tsv"), log.join("\n") + "\n");
 writeFileSync(join(out, "checks.tsv"), checks.map(([n, ok, d]) => `${n}\t${ok ? "OK" : "NG"}\t${d}`).join("\n") + "\n");
 process.exit(checks.every(([, ok]) => ok) ? 0 : 1);
