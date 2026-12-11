@@ -115,21 +115,46 @@ net() { # net <説明> <コマンド...>。stdout はそのまま返す
 
 # ---- 読むだけの道具 ----
 plist_get() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null || true; }
-installed_commit() {
-  [ -d "$APP" ] || return 0
-  local c; c=$(plist_get "$APP" SpecterCommit)
-  [ -n "$c" ] || c=$(plist_get "$APP" GhosttyCommit)
+bundle_commit() { # bundle_commit <.app>
+  [ -d "$1" ] || return 0
+  local c; c=$(plist_get "$1" SpecterCommit)
+  [ -n "$c" ] || c=$(plist_get "$1" GhosttyCommit)
   printf '%s' "$c"
 }
-# 入っている Specter.app から動いているプロセス。pid と起動時刻（epoch）を「pid epoch」で返す
-running_app() {
-  local exe="$APP/Contents/MacOS/ghostty" pid line lstart
-  while read -r pid line; do
-    [ "$line" = "$exe" ] || continue
-    lstart=$(LC_ALL=C ps -o lstart= -p "$pid" | sed -e 's/^ *//' -e 's/ *$//')
-    printf '%s %s\n' "$pid" "$(LC_ALL=C date -j -f '%a %b %d %T %Y' "$lstart" +%s)"
+installed_commit() { bundle_commit "$APP"; }
+# 動いている ghostty のプロセスを「pid 起動時刻(epoch) 実行ファイル」の行で返す。
+# 実行ファイルは lsof の txt で引く。ps の comm と lsappinfo は起動したときのパスのままで、
+# bundle を移した後の場所を出さない。lsof と proc_pidpath は移した後の場所を出す（2026-12-11 実測）。
+# 生きているプロセスの実行ファイルを引けなければ 1 を返す（呼ぶ側は、動いていないとみなさない）
+running_ghostty() {
+  local pid comm out exe lstart
+  while read -r pid comm; do
+    case "$comm" in */Contents/MacOS/ghostty) ;; *) continue ;; esac
+    if ! out=$(lsof -a -p "$pid" -d txt -Fn 2>/dev/null); then
+      kill -0 "$pid" 2>/dev/null || continue
+      echo "pid $pid の実行ファイルを lsof で引けない" >&2; return 1
+    fi
+    exe=$(printf '%s\n' "$out" | awk '/^n.*\/Contents\/MacOS\/ghostty$/ && !p { print substr($0, 2); p = 1 }')
+    if [ -z "$exe" ]; then
+      kill -0 "$pid" 2>/dev/null || continue
+      echo "pid $pid の実行ファイルが lsof の出力に無い" >&2; return 1
+    fi
+    lstart=$(LC_ALL=C ps -o lstart= -p "$pid" | sed -e 's/^ *//' -e 's/ *$//') || continue
+    [ -n "$lstart" ] || continue
+    printf '%s %s %s\n' "$pid" "$(LC_ALL=C date -j -f '%a %b %d %T %Y' "$lstart" +%s)" "$exe"
   done < <(ps -axo pid=,comm= | sed 's/^ *//')
 }
+# running_ghostty の出力のうち、<.app> の実行ファイルと同じファイル（inode）で動いているプロセスの「pid 起動時刻」の行。
+# パスの文字列は /tmp と /private/tmp のように食い違うので比べない
+procs_running_from() { # procs_running_from <.app> <running_ghostty の出力>
+  local want pid at exe
+  want=$(stat -f '%d:%i' "$1/Contents/MacOS/ghostty" 2>/dev/null) || return 0
+  while read -r pid at exe; do
+    [ -n "$pid" ] || continue
+    if [ "$(stat -f '%d:%i' "$exe" 2>/dev/null || true)" = "$want" ]; then printf '%s %s\n' "$pid" "$at"; fi
+  done <<<"$2"
+}
+pids_of() { awk '{ printf "%s%s", (NR > 1 ? "、" : ""), $1 }' <<<"$1"; }
 fmt_epoch() { date -r "$1" '+%Y-%m-%d %H:%M:%S'; }
 latest_upstream_tag() { # 安定版の vX.Y.Z で一番新しいもの
   net "本家のタグの取得" git ls-remote --tags --refs "$UPSTREAM_URL" 'v*' |
@@ -181,14 +206,40 @@ cmd_status() {
   else
     printf '  入っているアプリ   : %s が無い\n' "$APP"
   fi
-  local procs; procs=$(running_app)
-  if [ -n "$procs" ]; then
+  local prev="$PREV_DIR/Specter.app" procs app_procs="" prev_procs="" unknown=""
+  if procs=$(running_ghostty); then
+    app_procs=$(procs_running_from "$APP" "$procs")
+    prev_procs=$(procs_running_from "$prev" "$procs")
+  else
+    unknown=1
+  fi
+  if [ -n "$unknown" ]; then
+    echo "  動いているアプリ   : 確かめられない（lsof で実行ファイルを引けない）"
+  elif [ -n "$app_procs$prev_procs" ]; then
     while read -r run_pid run_at; do
-      printf '  動いているアプリ   : pid %s  起動 %s\n' "$run_pid" "$(fmt_epoch "$run_at")"
+      [ -n "$run_pid" ] || continue
+      printf '  動いているアプリ   : pid %s  起動 %s（入っている版）\n' "$run_pid" "$(fmt_epoch "$run_at")"
       if [ -n "$inst_at" ] && [ "$run_at" -lt "$inst_at" ]; then pending=1; fi
-    done <<<"$procs"
+    done <<<"$app_procs"
+    while read -r run_pid run_at; do
+      [ -n "$run_pid" ] || continue
+      printf '  動いているアプリ   : pid %s  起動 %s（前の版 %s）\n' "$run_pid" "$(fmt_epoch "$run_at")" "$prev"
+      pending=1
+    done <<<"$prev_procs"
   else
     echo "  動いているアプリ   : 起動していない"
+  fi
+  if [ -d "$prev" ]; then
+    local prev_c; prev_c=$(bundle_commit "$prev")
+    if [ -n "$prev_procs" ]; then
+      printf '  前の版             : %s  %s  動いている（pid %s）。次の update でも消さない\n' "$prev" "${prev_c:-コミット不明}" "$(pids_of "$prev_procs")"
+    elif [ -n "$unknown" ]; then
+      printf '  前の版             : %s  %s  動いているかは確かめられない\n' "$prev" "${prev_c:-コミット不明}"
+    else
+      printf '  前の版             : %s  %s  動いていない\n' "$prev" "${prev_c:-コミット不明}"
+    fi
+  else
+    echo "  前の版             : 無い"
   fi
   if [ -n "${pending:-}" ]; then
     echo "  再起動待ち         : はい（入れ替えた版は、Specter を開き直すと動く）"
@@ -345,28 +396,47 @@ rewrite_configs() {
 }
 
 # ---- アプリの入れ替え ----
+# 動いている Specter の bundle は消さない。再起動しないまま update を続けると、動いている版は previous にいる。
+#  - previous が動いていない: previous を消し、入っている版を previous へ移す（いつもの入れ替え）
+#  - previous が動いていて、入っている版は動いていない: previous は残し、入っている版を消す
+#  - 両方動いている: 何も消さずに止める
+#  - どのプロセスがどの bundle で動いているかを確かめられない: 何も消さずに止める
 swap_app() {
-  local built="$1" sha="$2" staging
+  local built="$1" sha="$2" staging prev="$PREV_DIR/Specter.app" procs app_procs="" prev_procs=""
+  procs=$(running_ghostty) || die "動いている Specter がどの bundle で動いているかを確かめられないので、入れ替えない"
+  [ ! -d "$APP" ] || app_procs=$(procs_running_from "$APP" "$procs")
+  [ ! -d "$prev" ] || prev_procs=$(procs_running_from "$prev" "$procs")
+  if [ -n "$app_procs" ] && [ -n "$prev_procs" ]; then
+    die "入っている版（pid $(pids_of "$app_procs")）と前の版 ${prev}（pid $(pids_of "$prev_procs")）の両方が動いているので、どちらも消さずに止めた。どちらかの Specter を閉じてから走らせ直す"
+  fi
   mkdir -p "$APP_DIR" "$PREV_DIR"
   staging="$APP_DIR/.Specter.app.staging-$sha"
   rm -rf "$staging"
   cp -R "$built" "$staging"
   codesign --verify --deep --strict "$staging" || { rm -rf "$staging"; die "組み上げた $staging の署名を確かめられない"; }
   "$LSREGISTER" -u "$staging" 2>/dev/null || true
-  if [ -d "$APP" ]; then
-    if [ -d "$PREV_DIR/Specter.app" ]; then
-      "$LSREGISTER" -u "$PREV_DIR/Specter.app" 2>/dev/null || true
-      rm -rf "$PREV_DIR/Specter.app"
+  local note verb=入れ替えた
+  if [ ! -d "$APP" ]; then
+    verb=入れた
+    if [ -d "$prev" ]; then note="前の版は $prev のまま"; else note="前の版は無かった"; fi
+  elif [ -n "$prev_procs" ]; then
+    local gone; gone=$(bundle_commit "$APP")
+    "$LSREGISTER" -u "$APP" 2>/dev/null || true
+    rm -rf "$APP"
+    note="前の版 $prev は動いている（pid $(pids_of "$prev_procs")）ので残した。入っていた版 ${gone:-コミット不明} は動いていないので消した"
+  else
+    if [ -d "$prev" ]; then
+      "$LSREGISTER" -u "$prev" 2>/dev/null || true
+      rm -rf "$prev"
     fi
-    mv "$APP" "$PREV_DIR/Specter.app"
-    "$LSREGISTER" -u "$PREV_DIR/Specter.app" 2>/dev/null || true
+    mv "$APP" "$prev"
+    "$LSREGISTER" -u "$prev" 2>/dev/null || true
+    note="前の版は $prev"
+    [ -z "$app_procs" ] || note="${note}。動いている Specter（pid $(pids_of "$app_procs")）はこの版"
   fi
-  local had_prev=0
-  [ -d "$PREV_DIR/Specter.app" ] && had_prev=1
   mv "$staging" "$APP"
   if [ "$APP_DIR" = "$HOME/Applications" ]; then "$LSREGISTER" -f "$APP"; fi
-  if [ "$had_prev" = 1 ]; then say "入れ替えた: ${APP}（前の版は $PREV_DIR/Specter.app）"
-  else say "入れた: ${APP}（前の版は無かった）"; fi
+  say "${verb}: ${APP}（${note}）"
 }
 
 # ---- 本家のタグ ----
@@ -482,7 +552,8 @@ cmd_update() {
     [ -L "$MCP_CURRENT" ] && prev_mcp=$(basename "$(readlink "$MCP_CURRENT")")
     swap_app "$built" "$target"
     switch_mcp "$target"
-    state_put --arg c "$target" --arg p "${inst:-}" --arg t "$(date +%s)" \
+    # 前の版は、動いているので残した版のこともある。入れ替えの前の版ではなく previous の中身を書く
+    state_put --arg c "$target" --arg p "$(bundle_commit "$PREV_DIR/Specter.app")" --arg t "$(date +%s)" \
       '.installed_commit = $c | .previous_commit = $p | .installed_at_epoch = ($t | tonumber) | .failures = 0'
     prune_mcp "$target" "$prev_mcp"
     install_cli quiet
@@ -515,7 +586,7 @@ cmd_dry_run() {
   else
     say "ビルドする: (cd $RELEASE && git checkout --detach ${target:0:9} && $BUILD_CMD)"
     say "MCP を用意する: $MCP_ROOT/<コミット>（git archive、bun install --frozen-lockfile、initialize の確認）"
-    say "入れ替える: $APP → $PREV_DIR/Specter.app、組み上げた版 → ${APP}（動いているアプリは再起動しない）"
+    say "入れ替える: $APP → $PREV_DIR/Specter.app、組み上げた版 → ${APP}（動いているアプリは再起動しない。前の版が動いていれば前の版を残し、動いていない入っている版を消す）"
     say "MCP の current を切り替える: $MCP_CURRENT → <コミット>"
   fi
   rewrite_configs 1

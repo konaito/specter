@@ -62,7 +62,7 @@ specter install-cli        # ~/.local/bin/specter を置く
 3. `build-specter.sh` でビルドする。Xcode の Metal Toolchain が要る（[01-build-and-rename.md](01-build-and-rename.md) の「必要なもの」）。`build-specter.sh` は、署名の前に Info.plist の `GhosttyCommit`（短い形）、`SpecterCommit`（完全な形）、`SpecterDirty`、`SpecterBuiltAt` を書く
 4. 組み上げた版の `SpecterCommit` が対象のコミットと同じか、`SpecterDirty` が false か、署名が通るかを確かめる。ビルドかこの確認が失敗したら、何も入れ替えない
 5. `git archive` で agents-mcp を `~/.specter/mcp/<コミット>` に出し、`bun install --frozen-lockfile` をかける。MCP を起動して initialize に応答するかを確かめる
-6. 組み上げた版を `~/Applications/.Specter.app.staging-<コミット>` に置き、`~/Applications/Specter.app` を `~/.specter/update/previous/Specter.app` へ移してから、組み上げた版をその名前に移す。前の版は1つだけ残す
+6. 組み上げた版を `~/Applications/.Specter.app.staging-<コミット>` に置き、`~/Applications/Specter.app` を `~/.specter/update/previous/Specter.app` へ移してから、組み上げた版をその名前に移す。前の版は1つだけ残す。動いている Specter の bundle は消さない（下の「動いている版を残す」）
 7. `~/.specter/mcp/current` を新しいコミットに向ける
 8. `~/.claude.json` と `~/.cam/profiles/*/.claude.json` の `mcpServers["specter-agents"].args` を `~/.specter/mcp/current/src/index.ts` に向ける。値がすでに同じなら書かない
 9. 本家のタグを確かめる（上の「本家への追従」）
@@ -88,9 +88,23 @@ MCP は `current` を指すので、`.claude.json` の書き換えは最初の1�
 - 同時に2つ走らないよう、`~/.specter/update/lock` で排他する。前の実行が落ちて残ったときは、動いていないことを確かめてから消す
 - ログは `~/.specter/update/update.log`（1MB を超えたら `.1` に回す）、ビルドのログは `~/.specter/update/build.log`
 
+### 動いている版を残す
+
+`specter update` は Specter を再起動しないので、再起動しないまま2回走らせると、動いている版は previous に入っている。入れ替えの前に、動いている Specter のプロセスがどの bundle で動いているかを調べ、その bundle は消さない。
+
+- 調べ方: `ps -o comm=` が `…/Contents/MacOS/ghostty` で終わるプロセスごとに、`lsof -d txt` で実行ファイルを引く。実行ファイルの inode を、`~/Applications/Specter.app` と previous の実行ファイルの inode と比べる。`ps -o comm=` と `lsappinfo` は起動したときのパスのままで、bundle を移した後の場所を出さないので、場所の判定には使わない（2026-12-11 に試験用の bundle で実測した）
+- previous が動いていない場合は、previous を消し、入っている版を previous へ移す（いつもの入れ替え）
+- previous が動いていて、入っている版は動いていない場合は、previous を残し、入っている版を消す。入っている版は、前の update で入れたまま一度も起動していない版になる
+- 両方動いている場合は、何も消さずに止まる。終了コードは 1。どちらかの Specter を閉じてから走らせ直す
+- 生きているプロセスの実行ファイルを lsof で引けない場合も、何も消さずに止まる
+
+どちらを残したかは、update の出力（「前の版 … は動いている（pid …）ので残した。入っていた版 … は動いていないので消した」）と、`specter status` の「前の版」の行に出る。`state.json` の `previous_commit` には、入れ替えた後の previous の中身のコミットを書く。
+
+`scripts/test-specter-keep-running.sh` で確かめられる。入れ先を一時ディレクトリにし、いまのアプリの写しを試験用の bundle ID（`jp.fybe.specter.verify750`）で入れて `open -g -n` で背面に起動する。再起動せずに update を2回走らせて、動いているプロセスの実行ファイル（起動したときの inode）が previous に残ることを見る。両方動いているときに止まること、試験用のアプリを止めた後は previous がいつもどおり入れ替わることも見る。試験用のアプリは pid で止め、LaunchServices の登録を外す。
+
 ### 再起動待ち
 
-`specter status` は、入れた時刻（`state.json` の記録。無ければ bundle の mtime）と、動いている Specter の起動時刻を比べる。起動のほうが前なら「再起動待ち: はい」と出す。Specter を開き直すと新しい版が動く。
+`specter status` は、入れた時刻（`state.json` の記録。無ければ bundle の mtime）と、動いている Specter の起動時刻を比べる。起動のほうが前なら「再起動待ち: はい」と出す。previous で動いているプロセスがあれば、起動時刻によらず「はい」と出す。各プロセスが入っている版と前の版のどちらで動いているかも出す。Specter を開き直すと新しい版が動く。
 
 アプリと MCP は同じ時点で切り替わる。再起動するまでの間、新しく起動した Claude Code の MCP は新しい版、アプリは古い版で動く。MCP が新しいアプリの機能を前提にする変更を入れたときは、update のあと早めに開き直す。
 
