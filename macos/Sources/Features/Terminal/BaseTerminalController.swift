@@ -282,13 +282,18 @@ class BaseTerminalController: NSWindowController,
     /// When `atRoot` is true the new split wraps the whole tree at the edge given by
     /// `direction` (new_split_root) instead of splitting `oldView`. `oldView` is still
     /// required since focus moves from it.
+    ///
+    /// When `focus` is false (AppleScript `split`), focus stays where it was: the surface
+    /// that was the first responder before the split gets it back after the tree change,
+    /// and after undo and redo.
     @discardableResult
     func newSplit(
         at oldView: Ghostty.SurfaceView,
         direction: SplitTree<Ghostty.SurfaceView>.NewDirection,
         baseConfig config: Ghostty.SurfaceConfiguration? = nil,
         atRoot: Bool = false,
-        spanning: [Ghostty.SurfaceView] = []
+        spanning: [Ghostty.SurfaceView] = [],
+        focus: Bool = true
     ) -> Ghostty.SurfaceView? {
         // We can only create new splits for surfaces in our tree.
         guard surfaceTree.root?.node(view: oldView) != nil else { return nil }
@@ -328,11 +333,30 @@ class BaseTerminalController: NSWindowController,
             return nil
         }
 
-        replaceSurfaceTree(
-            newTree,
-            moveFocusTo: newView,
-            moveFocusFrom: oldView,
-            undoAction: "New Split")
+        if focus {
+            replaceSurfaceTree(
+                newTree,
+                moveFocusTo: newView,
+                moveFocusFrom: oldView,
+                undoAction: "New Split")
+        } else {
+            // Changing the split tree can drop the first responder (see Ghostty.moveFocus),
+            // so give it back to the surface that had it, like removeSurfaceNode does. A
+            // non-surface first responder (search field, tab title editor) is left alone.
+            // Passing the same surface as moveFocusFrom makes undo (which removes the new
+            // surface and drops the first responder again) return focus there too.
+            let keep: Ghostty.SurfaceView? = if let focusedSurface,
+                window?.firstResponder === focusedSurface {
+                focusedSurface
+            } else {
+                nil
+            }
+            replaceSurfaceTree(
+                newTree,
+                moveFocusTo: keep,
+                moveFocusFrom: keep,
+                undoAction: "New Split")
+        }
 
         return newView
     }

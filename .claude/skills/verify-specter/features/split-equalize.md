@@ -24,7 +24,7 @@ Preconditions:
 - **逆パッチ。** `OUT=<dir> scripts/splits_revert.sh`。終了コード 0。
 - **spanning のテストだけ。** `scripts/splittree/test.sh --filter insertingSpanning`。5件が通る。spanning の逆パッチは splits_revert.sh に入っていない（あれは SplitTreePropertyTests だけを回す）。
 
-- **spawn_child の配置を実機で（窓が要る、台本の run.sh には入れていない）。** `build-specter.sh`（`--install` なし）の `macos/build/Specter.app` を /tmp に写し、CFBundleIdentifier を `jp.fybe.specter.verify` に変えて `codesign --force --deep --sign -` で署名し直し、`open -g -n` で背面に起動する。`cd agents-mcp && bun run test/layout-live.ts --bundle jp.fybe.specter.verify --out <dir> --order before`（と `--order after`）。終了コード 0 で、`<dir>/<順番>/checks.tsv` が全部 OK、`sizes.tsv` が2つの順番で同じ。最初の AppleScript でオートメーションの許可ダイアログが本人の画面に出るので、走らせる前に親か本人に伝える。終わったら試験用 app を pid で止め、/tmp の複製を消す。本人の Specter（jp.fybe.specter）には送らない（台本が止める）。
+- **spawn_child の配置を実機で（窓が要る、台本の run.sh には入れていない）。** `build-specter.sh`（`--install` なし）の `macos/build/Specter.app` を `scripts/test_bundle.sh start macos/build/Specter.app` で写して背面に起動する（bundle ID を `jp.fybe.specter.verify` に変え、ad-hoc で署名し直す）。`cd agents-mcp && bun run test/layout-live.ts --bundle jp.fybe.specter.verify --out <dir> --order before`（と `--order after`）。終了コード 0 で、`<dir>/<順番>/checks.tsv` が全部 OK、`sizes.tsv` が2つの順番で同じ。最初の AppleScript でオートメーションの許可ダイアログが本人の画面に出るので、走らせる前に親か本人に伝える。終わったら `scripts/test_bundle.sh stop <pid>` で止める（/tmp の複製も消す）。layout-live.ts は `new window` を呼ぶので、試験用 app が前面に出ることがある（script-split-focus.md の Gotchas）。本人の Specter（jp.fybe.specter）には送らない（台本が止める）。
 
 ## Gotchas
 

@@ -1102,7 +1102,10 @@ extension Ghostty {
             // focus, make sure that we explicitly tell it to lose focus. In theory
             // we should NOT have to do this but the focus callback isn't getting
             // called for some reason.
-            if let from = from {
+            // Skip it when focus goes back to the same surface: resigning it by hand would
+            // send it a focus-out that makeFirstResponder below may not undo, since AppKit
+            // still has it as the first responder.
+            if let from = from, from !== to {
                 _ = from.resignFirstResponder()
             }
 

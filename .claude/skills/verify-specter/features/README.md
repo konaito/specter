@@ -28,6 +28,7 @@
 - [直した不具合と不変条件](./agents-mcp-fixes.md): property test、逆パッチ、ツリーの不変条件と反例
 - [分割の等分](./split-equalize.md): new_split・閉じた後の等分（SplitTree）
 - [全高の列を足す ctrl+d](./new-split-root.md): new_split_root
+- [AppleScript の split のフォーカス](./script-split-focus.md): spawn_child の split で新しいペインにフォーカスを移さない（窓が要る、試験用 bundle）
 
 ## この台本で確かめられないもの
 
