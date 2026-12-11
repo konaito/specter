@@ -1,16 +1,55 @@
 #!/bin/bash
 # Specter（Ghostty の改名版）をビルドして macos/build/Specter.app を作る。
-# 使い方: ./build-specter.sh [--install | --check-sign]
+# 使い方: ./build-specter.sh [--install | --check-sign | --clean-ls]
 #   --install     ビルドしたあと ~/Applications/Specter.app に置く
 #   --check-sign  署名の identity を決めて試しの署名と requirement の確認だけ行い、ビルドせずに終わる
+#   --clean-ls    LaunchServices に残った jp.fybe.specter の古い登録を外して確かめるだけ行い、ビルドせずに終わる
 set -euo pipefail
 cd "$(dirname "$0")"
 
 MODE="${1:-}"
 case "$MODE" in
-  "" | --install | --check-sign) ;;
-  *) echo "使い方: $0 [--install | --check-sign]" >&2; exit 2 ;;
+  "" | --install | --check-sign | --clean-ls) ;;
+  *) echo "使い方: $0 [--install | --check-sign | --clean-ls]" >&2; exit 2 ;;
 esac
+
+# ---- LaunchServices の登録 ----
+# jp.fybe.specter の .app が ~/Applications/Specter.app 以外にも登録されていると、macOS が
+# そちらの名前を使うことがある。ビルド途中の macos/build/ReleaseLocal/Ghostty.app が残っていたため、
+# システム設定の一覧や「ログイン項目とバックグラウンド」のダイアログに Ghostty と出ていた（2026-12-11）。
+# ビルドの終わりに -u で外していたが、後から登録し直されていた（何が登録したかは未確認）。
+# ビルド途中の Ghostty.app は Specter.app へ mv して残さず、登録は dump から拾って外す。
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+INSTALLED="$HOME/Applications/Specter.app"
+
+specter_ls_paths() { # LaunchServices に jp.fybe.specter として登録されている .app のパスを1行ずつ出す
+  "$LSREGISTER" -dump 2>/dev/null | awk '
+    /^-{20,}/ { p = "" }
+    /^path:/ { sub(/^path: +/, ""); sub(/ \(0x[0-9a-f]+\)$/, ""); p = $0 }
+    /^identifier: +jp\.fybe\.specter$/ { if (p != "") print p }' | sort -u
+}
+
+clean_ls() { # ~/Applications/Specter.app 以外の登録を外し、残っていれば 1 を返す
+  local p left
+  while IFS= read -r p; do
+    [ -n "$p" ] && [ "$p" != "$INSTALLED" ] || continue
+    "$LSREGISTER" -u "$p" 2>/dev/null || true
+    echo "LaunchServices の登録を外した: $p"
+  done < <(specter_ls_paths)
+  if [ -d "$INSTALLED" ]; then "$LSREGISTER" -f "$INSTALLED"; fi
+  left=$(specter_ls_paths | grep -vxF "$INSTALLED" || true)
+  if [ -n "$left" ]; then
+    echo "エラー: jp.fybe.specter の登録が ${INSTALLED} 以外に残っている:" >&2
+    printf '  %s\n' "$left" >&2
+    return 1
+  fi
+  echo "LaunchServices の jp.fybe.specter: $(specter_ls_paths | tr '\n' ' ')"
+}
+
+if [ "$MODE" = "--clean-ls" ]; then
+  clean_ls
+  exit $?
+fi
 
 # ---- 署名の identity を決める（重いビルドより前）----
 # ad-hoc だと designated requirement が cdhash になり、ビルドのたびに TCC（画面収録、
@@ -136,7 +175,8 @@ SRC=macos/build/ReleaseLocal/Ghostty.app
 OUT=macos/build/Specter.app
 [ -d "$SRC" ] || { echo "ビルド成果物がない: $SRC" >&2; exit 1; }
 rm -rf "$OUT"
-cp -R "$SRC" "$OUT"
+# cp でなく mv にして、名前が Ghostty の .app をディスクに残さない（上の LaunchServices の説明）
+mv "$SRC" "$OUT"
 
 # Xcode が CFBundleName を PRODUCT_NAME（Ghostty）で上書きするので、後から直す
 /usr/libexec/PlistBuddy -c "Set :CFBundleName Specter" "$OUT/Contents/Info.plist"
@@ -188,12 +228,10 @@ if [ "$MODE" = "--install" ]; then
   echo "installed: $HOME/Applications/Specter.app"
 fi
 
-# ビルド途中の .app を LaunchServices の登録から外す。jp.fybe.specter の .app が
-# 複数登録されていると、システム設定（画面収録など）の一覧で名前が Ghostty と出る。
-LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-for app in "$PWD/$SRC" "$PWD/$OUT" "$PWD"/macos/build/*/Ghostty.app; do
-  if [ -d "$app" ]; then "$LSREGISTER" -u "$app" 2>/dev/null || true; fi
-done
+# ビルド途中の .app の登録を外す（上の LaunchServices の説明）。--install でないときは
+# ~/Applications/Specter.app も入れ替えていないので、残っている登録の確認だけ失敗にしない
 if [ "$MODE" = "--install" ]; then
-  "$LSREGISTER" -f "$HOME/Applications/Specter.app"
+  clean_ls
+else
+  clean_ls || echo "警告: LaunchServices の登録が残っている。./build-specter.sh --clean-ls で外す" >&2
 fi
