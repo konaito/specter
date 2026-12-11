@@ -361,9 +361,12 @@ swap_app() {
     mv "$APP" "$PREV_DIR/Specter.app"
     "$LSREGISTER" -u "$PREV_DIR/Specter.app" 2>/dev/null || true
   fi
+  local had_prev=0
+  [ -d "$PREV_DIR/Specter.app" ] && had_prev=1
   mv "$staging" "$APP"
   if [ "$APP_DIR" = "$HOME/Applications" ]; then "$LSREGISTER" -f "$APP"; fi
-  say "入れ替えた: ${APP}（前の版は $PREV_DIR/Specter.app）"
+  if [ "$had_prev" = 1 ]; then say "入れ替えた: ${APP}（前の版は $PREV_DIR/Specter.app）"
+  else say "入れた: ${APP}（前の版は無かった）"; fi
 }
 
 # ---- 本家のタグ ----
