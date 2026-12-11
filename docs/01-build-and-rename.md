@@ -77,13 +77,7 @@ env -i HOME=$HOME USER=$USER LOGNAME=$USER PATH=/usr/bin:/bin:/usr/sbin:/sbin /u
 
 ## upstream への追従
 
-ベースは `v1.4.0` タグで、改名の変更はローカルブランチ `specter` にある。新しい版に追従する手順は次のとおり。
-
-```sh
-cd ~/Documents/specter
-git fetch --unshallow --tags origin   # clone は --depth 1 なので、最初の1回は --unshallow が要る
-git rebase --onto <新しいタグ> v1.4.0 specter
-```
+本家からはリリースのタグだけを、rebase ではなくマージで取り込む。手順と `specter update` の動きは [07-update.md](07-update.md) にある。
 
 競合したら、上の「改名で変えた箇所」の表を見て直す。直したあとは次を確かめる。
 

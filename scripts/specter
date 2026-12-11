@@ -5,6 +5,7 @@
 #   specter update --dry-run   何も書き換えずに、何をするかだけ出す
 #   specter update --status    入っている版、動いている版、origin/main、MCP、本家のタグを並べる
 #   specter status             --status と同じ
+#   specter upstream           本家の新しい v* タグを確かめ、あれば upstream/<タグ> にマージして PR を出すだけ
 #   specter install-cli        このスクリプトを $SPECTER_HOME/bin に写し、~/.local/bin/specter から指す
 #
 # 動いている Specter.app は再起動しない。入れ替えた版は、次にアプリを開き直したときに動く。
@@ -19,6 +20,7 @@
 #   SPECTER_BUILD_CMD       既定 ./build-specter.sh。release の checkout の中で走らせる
 #   SPECTER_GH_REPO         既定 konaito/specter。本家タグの PR を出す先
 #   SPECTER_SKIP_UPSTREAM   1 なら本家タグの確認と PR を飛ばす
+#   SPECTER_NO_PR           1 なら本家タグのマージまで行い、push と PR は出さない（試験用）
 #   SPECTER_CLI_LINK        既定 ~/.local/bin/specter
 #
 # 終了コード: 0 成功 / 1 失敗（入れ替えていない）/ 2 使い方の誤り / 3 本家タグのマージが衝突した
@@ -388,22 +390,46 @@ upstream_step() {
   fi
   local wt; wt=$(mktemp -d "$UPD/.merge.XXXXXX")
   git -C "$RELEASE" worktree add --quiet -b "$branch" "$wt" "$base"
-  if ! git -C "$wt" merge --no-ff --no-edit -m "本家の $tag をマージする" "refs/tags/$tag" >/dev/null 2>"$UPD/merge.err"; then
-    local conflicts; conflicts=$(git -C "$wt" diff --name-only --diff-filter=U | head -50)
+  git -C "$wt" merge --no-ff --no-commit "refs/tags/$tag" >/dev/null 2>"$UPD/merge.err" || true
+  if ! git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    git -C "$RELEASE" worktree remove --force "$wt"; git -C "$RELEASE" branch -D "$branch" >/dev/null
+    die "本家の $tag をマージできなかった: $(tail -3 "$UPD/merge.err" | tr '\n' ' ')"
+  fi
+  # main では本家の .github/workflows を消してある（fork では動かない）。マージで戻ってきた分は、
+  # modify/delete の衝突も新しく足された workflow も、消す側で解く
+  git -C "$wt" rm -r -q -f --ignore-unmatch -- .github/workflows
+  local conflicts; conflicts=$(git -C "$wt" diff --name-only --diff-filter=U | head -50)
+  if [ -n "$conflicts" ]; then
     git -C "$wt" merge --abort 2>/dev/null || true
     git -C "$RELEASE" worktree remove --force "$wt"
     git -C "$RELEASE" branch -D "$branch" >/dev/null
-    printf 'エラー: 本家の %s を main にマージすると衝突する。PR は出していない。衝突したファイル:\n%s\n' "$tag" "$conflicts" >&2
+    printf 'エラー: 本家の %s を main にマージすると衝突する（.github/workflows 以外）。PR は出していない。衝突したファイル:\n%s\n' "$tag" "$conflicts" >&2
     log "本家 $tag のマージが衝突した: $conflicts"; record_failure "本家 $tag のマージが衝突した"
     exit 3
+  fi
+  git -C "$wt" commit --quiet --no-edit -m "本家の $tag をマージする" \
+    -m "本家の .github/workflows は消したままにする（fork では動かないため）。"
+  say "本家の $tag をブランチ $branch にマージした: $(git -C "$wt" rev-parse --short=9 HEAD)"
+  if [ "${SPECTER_NO_PR:-0}" = 1 ]; then
+    say "SPECTER_NO_PR=1 なので push と PR は出さない（ブランチ $branch は $RELEASE に残した）"
+    git -C "$RELEASE" worktree remove --force "$wt"
+    return 0
   fi
   net "$branch の push" git -C "$wt" push --quiet origin "$branch"
   local url
   url=$(net "PR の作成" gh pr create --repo "$GH_REPO" --base main --head "$branch" \
     --title "本家 $tag をマージする" \
-    --body "specter update が、本家（ghostty-org/ghostty）の安定版タグ $tag を main にマージしたブランチ。衝突は無かった。ビルドと動作を確かめてからマージする。")
+    --body "specter update が、本家（ghostty-org/ghostty）の安定版タグ $tag を main にマージしたブランチ。.github/workflows は消す側で解いた。それ以外の衝突は無かった。ビルドと動作を確かめてからマージする。")
   git -C "$RELEASE" worktree remove --force "$wt"
   say "本家の $tag をマージした PR を出した: $url"
+}
+
+# 本家タグの確認と PR だけを行う
+cmd_upstream() {
+  mkdir -p "$UPD"
+  ensure_release
+  net "origin の fetch" git -C "$RELEASE" fetch --quiet --prune origin
+  upstream_step 0
 }
 
 # ---- update ----
@@ -503,7 +529,7 @@ install_cli() {
 }
 
 usage() {
-  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -522,6 +548,7 @@ main() {
       if [ "$status" = 1 ]; then DRY_RUN=1; cmd_status; else cmd_update; fi
       ;;
     status) DRY_RUN=1; cmd_status ;;
+    upstream) cmd_upstream ;;
     install-cli) DRY_RUN=1; install_cli ;;
     -h | --help | help | "") usage ;;
     *) usage ;;

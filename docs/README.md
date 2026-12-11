@@ -12,15 +12,18 @@ Specter は Ghostty v1.4.0（MIT）を改名したターミナルで、公式の
 | [04-troubleshooting.md](04-troubleshooting.md) | 今回つまずいた点と直し方 |
 | [05-open-items.md](05-open-items.md) | 未実装の設計案と、まだ確かめていないこと |
 | [06-notifications.md](06-notifications.md) | Claude Code の完了通知をクリックして、そのペインにフォーカスさせる仕組み |
+| [07-update.md](07-update.md) | 開発の流れ、本家タグの取り込み、`specter update` でアプリと MCP を main にそろえる手順 |
 
 ## 場所の一覧
 
 | もの | 場所 |
 |---|---|
-| ソース | `~/Documents/specter`（ローカルブランチ `specter`。GitHub には上げていない） |
-| インストール先 | `~/Applications/Specter.app` |
+| 正本 | GitHub の [konaito/specter](https://github.com/konaito/specter) の main |
+| 開発用の checkout | `~/Documents/specter`。ブランチを切って PR にする |
+| ビルド用の checkout | `~/.specter/release`。`specter update` が使う。手で変えない |
+| インストール先 | `~/Applications/Specter.app`。前の版は `~/.specter/update/previous/Specter.app` |
 | 設定ファイル | `~/.config/specter/config.ghostty` |
-| MCP サーバー | `~/Documents/specter/agents-mcp` |
+| MCP サーバー | `~/.specter/mcp/current`（入っているアプリと同じコミットの agents-mcp）。ソースは `agents-mcp/` |
 | MCP の記録 | `~/.specter/agents.json`、状態は `~/.specter/status/<セッションID>.json`、閉じたペインは `~/.specter/gone-terminals`、子に渡した文は `~/.specter/run/<セッションID>/` |
 
 ## コミット
