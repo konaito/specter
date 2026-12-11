@@ -53,7 +53,11 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 FRONT_BEFORE=$(front_name)
-check_front() { [ "$(front_name)" != "$TEST_BUNDLE_ID" ] || fail "試験用のアプリが前面に出た（$1）"; }
+check_front() {
+  local f; f=$(front_name)
+  echo "前面（${1}）: $f"
+  [ "$f" != "$TEST_BUNDLE_ID" ] || fail "試験用のアプリが前面に出た（${1}）"
+}
 
 # 偽のビルド: release の checkout の HEAD を SpecterCommit に書いたアプリの写しを macos/build に置く
 mkdir -p "$T/stub" "$T/cfg"
@@ -138,6 +142,7 @@ grep -q "両方が動いている" <<<"$out" || fail "両方動いていると�
 [ "$(stat -f %i "$PREV/Contents/MacOS/ghostty")" = "$INODE" ] || fail "前の版が変わった"
 [ -z "$(ls -d "$T"/Applications/.Specter.app.staging-* 2>/dev/null)" ] || fail "staging が残った"
 stop_pid "$PID2"; echo "試験用のアプリ pid $PID2 を止めた"; PID2=""
+check_front "2つ目を止めた後"
 echo "OK: 両方動いているときは止まり、入っている版と前の版はそのまま"
 
 echo "== 6. 試験用のアプリを止めた後の update では previous が入れ替わる"
@@ -146,6 +151,7 @@ for _ in $(seq 1 20); do kill -0 "$PID" 2>/dev/null || break; perl -e 'select(un
 kill -0 "$PID" 2>/dev/null && fail "試験用のアプリ pid $PID が止まらない"
 echo "試験用のアプリ pid $PID を止めた"
 PID=""
+check_front "1つ目を止めた後"
 app_inode=$(stat -f %i "$APP/Contents/MacOS/ghostty")
 out=$(SPECTER_FORCE=1 "$SPECTER" update | sed "s#$T#\$T#g")
 echo "$out"

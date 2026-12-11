@@ -403,18 +403,20 @@ rewrite_configs() {
 #  - どのプロセスがどの bundle で動いているかを確かめられない: 何も消さずに止める
 swap_app() {
   local built="$1" sha="$2" staging prev="$PREV_DIR/Specter.app" procs app_procs="" prev_procs=""
-  procs=$(running_ghostty) || die "動いている Specter がどの bundle で動いているかを確かめられないので、入れ替えない"
-  [ ! -d "$APP" ] || app_procs=$(procs_running_from "$APP" "$procs")
-  [ ! -d "$prev" ] || prev_procs=$(procs_running_from "$prev" "$procs")
-  if [ -n "$app_procs" ] && [ -n "$prev_procs" ]; then
-    die "入っている版（pid $(pids_of "$app_procs")）と前の版 ${prev}（pid $(pids_of "$prev_procs")）の両方が動いているので、どちらも消さずに止めた。どちらかの Specter を閉じてから走らせ直す"
-  fi
   mkdir -p "$APP_DIR" "$PREV_DIR"
   staging="$APP_DIR/.Specter.app.staging-$sha"
   rm -rf "$staging"
   cp -R "$built" "$staging"
   codesign --verify --deep --strict "$staging" || { rm -rf "$staging"; die "組み上げた $staging の署名を確かめられない"; }
   "$LSREGISTER" -u "$staging" 2>/dev/null || true
+  # 消す・移す直前に調べる（staging の写しと署名の確認の間に起動されても拾えるように）
+  procs=$(running_ghostty) || { rm -rf "$staging"; die "動いている Specter がどの bundle で動いているかを確かめられないので、入れ替えない"; }
+  [ ! -d "$APP" ] || app_procs=$(procs_running_from "$APP" "$procs")
+  [ ! -d "$prev" ] || prev_procs=$(procs_running_from "$prev" "$procs")
+  if [ -n "$app_procs" ] && [ -n "$prev_procs" ]; then
+    rm -rf "$staging"
+    die "入っている版（pid $(pids_of "$app_procs")）と前の版 ${prev}（pid $(pids_of "$prev_procs")）の両方が動いているので、どちらも消さずに止めた。どちらかの Specter を閉じてから走らせ直す"
+  fi
   local note verb=入れ替えた
   if [ ! -d "$APP" ]; then
     verb=入れた

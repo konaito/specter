@@ -90,12 +90,12 @@ MCP は `current` を指すので、`.claude.json` の書き換えは最初の1�
 
 ### 動いている版を残す
 
-`specter update` は Specter を再起動しないので、再起動しないまま2回走らせると、動いている版は previous に入っている。入れ替えの前に、動いている Specter のプロセスがどの bundle で動いているかを調べ、その bundle は消さない。
+`specter update` は Specter を再起動しないので、再起動しないまま2回走らせると、動いている版は previous に入っている。入れ替えの直前（組み上げた版を staging に写して署名を確かめた後）に、動いている Specter のプロセスがどの bundle で動いているかを調べ、その bundle は消さない。
 
 - 調べ方: `ps -o comm=` が `…/Contents/MacOS/ghostty` で終わるプロセスごとに、`lsof -d txt` で実行ファイルを引く。実行ファイルの inode を、`~/Applications/Specter.app` と previous の実行ファイルの inode と比べる。`ps -o comm=` と `lsappinfo` は起動したときのパスのままで、bundle を移した後の場所を出さないので、場所の判定には使わない（2026-12-11 に試験用の bundle で実測した）
 - previous が動いていない場合は、previous を消し、入っている版を previous へ移す（いつもの入れ替え）
-- previous が動いていて、入っている版は動いていない場合は、previous を残し、入っている版を消す。入っている版は、前の update で入れたまま一度も起動していない版になる
-- 両方動いている場合は、何も消さずに止まる。終了コードは 1。どちらかの Specter を閉じてから走らせ直す
+- previous が動いていて、入っている版は動いていない場合は、previous を残し、入っている版を消す。入っている版は、前の update で入れた版で、いま動いていない
+- 両方動いている場合は、何も消さずに止まる。終了コードは 1。この判定はビルドの後に行う。どちらかの Specter を閉じてから走らせ直す
 - 生きているプロセスの実行ファイルを lsof で引けない場合も、何も消さずに止まる
 
 どちらを残したかは、update の出力（「前の版 … は動いている（pid …）ので残した。入っていた版 … は動いていないので消した」）と、`specter status` の「前の版」の行に出る。`state.json` の `previous_commit` には、入れ替えた後の previous の中身のコミットを書く。
