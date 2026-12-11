@@ -462,6 +462,9 @@ cmd_update() {
     say "ビルドする（${BUILD_CMD}、ログは $UPD/build.log）"
     if ! (cd "$RELEASE" && $BUILD_CMD) >"$UPD/build.log" 2>&1; then
       tail -20 "$UPD/build.log" >&2
+      if grep -q 'missing Metal Toolchain' "$UPD/build.log"; then
+        echo "Xcode の Metal Toolchain が入っていない。xcodebuild -downloadComponent MetalToolchain で入れてから走らせ直す" >&2
+      fi
       die "ビルドに失敗したので入れ替えない（ログ: $UPD/build.log）"
     fi
     check_clean

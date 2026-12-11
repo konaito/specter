@@ -59,7 +59,7 @@ specter install-cli        # ~/.local/bin/specter を置く
 
 1. `~/.specter/release` に konaito/specter を clone する。開発用の checkout とは別の、きれいな checkout にする
 2. `git fetch` のあと、origin/main に detached で合わせる。作業ツリーが汚れていれば止まる
-3. `build-specter.sh` でビルドする。`build-specter.sh` は、署名の前に Info.plist の `GhosttyCommit`（短い形）、`SpecterCommit`（完全な形）、`SpecterDirty`、`SpecterBuiltAt` を書く
+3. `build-specter.sh` でビルドする。Xcode の Metal Toolchain が要る（[01-build-and-rename.md](01-build-and-rename.md) の「必要なもの」）。`build-specter.sh` は、署名の前に Info.plist の `GhosttyCommit`（短い形）、`SpecterCommit`（完全な形）、`SpecterDirty`、`SpecterBuiltAt` を書く
 4. 組み上げた版の `SpecterCommit` が対象のコミットと同じか、`SpecterDirty` が false か、署名が通るかを確かめる。ビルドかこの確認が失敗したら、何も入れ替えない
 5. `git archive` で agents-mcp を `~/.specter/mcp/<コミット>` に出し、`bun install --frozen-lockfile` をかける。MCP を起動して initialize に応答するかを確かめる
 6. 組み上げた版を `~/Applications/.Specter.app.staging-<コミット>` に置き、`~/Applications/Specter.app` を `~/.specter/update/previous/Specter.app` へ移してから、組み上げた版をその名前に移す。前の版は1つだけ残す

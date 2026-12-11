@@ -32,6 +32,7 @@ Ghostty は Sparkle で公式の配布先から更新を取る。そのままだ
 必要なもの
 - Zig 0.17.0 以上。`build.zig.zon` の `minimum_zig_version` で決まる。今は Homebrew の zig 0.17.1 を使っている
 - Xcode。Xcode 27.0 で ReleaseLocal のビルドが通った
+- Xcode の Metal Toolchain。シェーダー（`src/renderer/shaders/shaders.metal`）を作るときに要る。Xcode 26 以降は別に入れる部品で、`xcodebuild -showComponent MetalToolchain` で入っているかを見られ、`xcodebuild -downloadComponent MetalToolchain` で入る。`.zig-cache` に前に作ったシェーダーが残っていると要らないので、新しい checkout（`specter update` の release）で初めて落ちることがある
 - uv。アイコンを作り直すときだけ使う
 
 手順
