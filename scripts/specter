@@ -1,0 +1,529 @@
+#!/bin/bash
+# specter: Specter.app と specter-agents MCP を GitHub の main にそろえる。
+#
+#   specter update             origin/main をきれいな checkout でビルドし、アプリと MCP を入れ替える
+#   specter update --dry-run   何も書き換えずに、何をするかだけ出す
+#   specter update --status    入っている版、動いている版、origin/main、MCP、本家のタグを並べる
+#   specter status             --status と同じ
+#   specter install-cli        このスクリプトを $SPECTER_HOME/bin に写し、~/.local/bin/specter から指す
+#
+# 動いている Specter.app は再起動しない。入れ替えた版は、次にアプリを開き直したときに動く。
+#
+# 環境変数（試験で入れ先を差し替えるため）
+#   SPECTER_HOME            既定 ~/.specter。release の checkout、MCP、前の版、退避、状態を置く
+#   SPECTER_APP_DIR         既定 ~/Applications。この下の Specter.app を入れ替える
+#   SPECTER_REPO_URL        既定 https://github.com/konaito/specter.git
+#   SPECTER_UPSTREAM_URL    既定 https://github.com/ghostty-org/ghostty.git
+#   SPECTER_REF             既定 origin/main。ビルドする ref（試験で PR のブランチを指すとき origin/<名前>）
+#   SPECTER_CLAUDE_CONFIGS  コロン区切りの .claude.json の一覧。既定 ~/.claude.json と ~/.cam/profiles/*/.claude.json
+#   SPECTER_BUILD_CMD       既定 ./build-specter.sh。release の checkout の中で走らせる
+#   SPECTER_GH_REPO         既定 konaito/specter。本家タグの PR を出す先
+#   SPECTER_SKIP_UPSTREAM   1 なら本家タグの確認と PR を飛ばす
+#   SPECTER_CLI_LINK        既定 ~/.local/bin/specter
+#
+# 終了コード: 0 成功 / 1 失敗（入れ替えていない）/ 2 使い方の誤り / 3 本家タグのマージが衝突した
+
+# 本体を関数に包み、最後の行で呼ぶ。bash は関数を読み終えてから実行するので、
+# 実行中にこのファイルが書き換わっても途中から別の中身を読まない。
+set -euo pipefail
+
+SPECTER_HOME="${SPECTER_HOME:-$HOME/.specter}"
+APP_DIR="${SPECTER_APP_DIR:-$HOME/Applications}"
+APP="$APP_DIR/Specter.app"
+REPO_URL="${SPECTER_REPO_URL:-https://github.com/konaito/specter.git}"
+UPSTREAM_URL="${SPECTER_UPSTREAM_URL:-https://github.com/ghostty-org/ghostty.git}"
+REF="${SPECTER_REF:-origin/main}"
+BUILD_CMD="${SPECTER_BUILD_CMD:-./build-specter.sh}"
+GH_REPO="${SPECTER_GH_REPO:-konaito/specter}"
+CLI_LINK="${SPECTER_CLI_LINK:-$HOME/.local/bin/specter}"
+
+RELEASE="$SPECTER_HOME/release"
+UPD="$SPECTER_HOME/update"
+STATE="$UPD/state.json"
+LOG="$UPD/update.log"
+LOCK="$UPD/lock"
+PREV_DIR="$UPD/previous"
+MCP_ROOT="$SPECTER_HOME/mcp"
+MCP_CURRENT="$MCP_ROOT/current"
+MCP_ENTRY="$MCP_CURRENT/src/index.ts"
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+LOG_MAX_BYTES=1048576
+
+DRY_RUN=0
+
+say() { printf '%s\n' "$*"; [ "$DRY_RUN" = 1 ] || log "$*"; }
+log() {
+  [ -d "$UPD" ] || return 0
+  if [ -f "$LOG" ] && [ "$(stat -f %z "$LOG")" -gt "$LOG_MAX_BYTES" ]; then mv -f "$LOG" "$LOG.1"; fi
+  printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$*" >>"$LOG"
+}
+die() {
+  printf 'エラー: %s\n' "$1" >&2
+  [ "$DRY_RUN" = 1 ] || { log "エラー: $1"; record_failure "$1"; }
+  exit "${2:-1}"
+}
+
+# ---- 状態ファイル（JSON）----
+state_get() { [ -f "$STATE" ] && jq -r "$1 // empty" "$STATE" 2>/dev/null || true; }
+state_put() { # jq の式で state.json を書き換える
+  mkdir -p "$UPD"
+  local tmp; tmp=$(mktemp "$UPD/.state.XXXXXX")
+  if [ -f "$STATE" ]; then jq "$@" "$STATE" >"$tmp"; else jq -n "$@" >"$tmp"; fi
+  mv -f "$tmp" "$STATE"
+}
+record_failure() {
+  [ -d "$UPD" ] || return 0
+  state_put --arg e "$1" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '.failures = ((.failures // 0) + 1) | .last_error = $e | .last_error_at = $t' 2>/dev/null || true
+}
+
+# ---- ネットワークの再試行 ----
+# 利用上限、認証、権限、名前解決（ENOTFOUND）、404 は1回で止める。
+# 一時的なエラー（timeout、接続の切断、5xx）は 2・4・8 秒あけて3回まで試し直す。
+# 分からないエラーは止める。
+classify_net_error() {
+  local f="$1"
+  if grep -qiE 'rate limit|HTTP 429|too many requests' "$f"; then echo ratelimit
+  elif grep -qiE 'could not resolve host|ENOTFOUND|nodename nor servname|name or service not known' "$f"; then echo notfound
+  elif grep -qiE 'authentication failed|could not read (username|password)|bad credentials|HTTP 401|HTTP 403|permission denied|gh auth login|token .*(invalid|expired)|requires authentication' "$f"; then echo auth
+  elif grep -qiE 'repository not found|HTTP 404|not found' "$f"; then echo notfound
+  elif grep -qiE 'timed out|timeout|connection reset|connection refused|failed to connect|early EOF|unexpected disconnect|remote end hung up|RPC failed|HTTP 5[0-9][0-9]|SSL_ERROR|SSL_connect|network is unreachable|temporarily unavailable|ECONNRESET|ETIMEDOUT|EAI_AGAIN' "$f"; then echo transient
+  else echo unknown
+  fi
+}
+net() { # net <説明> <コマンド...>。stdout はそのまま返す
+  local what="$1"; shift
+  local err; err=$(mktemp)
+  local attempt=0 delay=2 kind
+  while :; do
+    if "$@" 2>"$err"; then rm -f "$err"; return 0; fi
+    kind=$(classify_net_error "$err")
+    if [ "$kind" = transient ] && [ "$attempt" -lt 3 ]; then
+      attempt=$((attempt + 1))
+      printf '警告: %s が一時的なエラーで失敗した。%s 秒後に試し直す（%s/3）: %s\n' \
+        "$what" "$delay" "$attempt" "$(tail -1 "$err")" >&2
+      sleep "$delay"; delay=$((delay * 2))
+      continue
+    fi
+    local msg; msg="$what に失敗した（${kind}）: $(tail -3 "$err" | tr '\n' ' ')"
+    rm -f "$err"
+    die "$msg"
+  done
+}
+
+# ---- 読むだけの道具 ----
+plist_get() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null || true; }
+installed_commit() {
+  [ -d "$APP" ] || return 0
+  local c; c=$(plist_get "$APP" SpecterCommit)
+  [ -n "$c" ] || c=$(plist_get "$APP" GhosttyCommit)
+  printf '%s' "$c"
+}
+# 入っている Specter.app から動いているプロセス。pid と起動時刻（epoch）を「pid epoch」で返す
+running_app() {
+  local exe="$APP/Contents/MacOS/ghostty" pid line lstart
+  while read -r pid line; do
+    [ "$line" = "$exe" ] || continue
+    lstart=$(LC_ALL=C ps -o lstart= -p "$pid" | sed 's/^ *//')
+    printf '%s %s\n' "$pid" "$(LC_ALL=C date -j -f '%a %b %d %T %Y' "$lstart" +%s)"
+  done < <(ps -axo pid=,comm= | sed 's/^ *//')
+}
+fmt_epoch() { date -r "$1" '+%Y-%m-%d %H:%M:%S'; }
+latest_upstream_tag() { # 安定版の vX.Y.Z で一番新しいもの
+  net "本家のタグの取得" git ls-remote --tags --refs "$UPSTREAM_URL" 'v*' |
+    sed -nE 's#^[0-9a-f]+\trefs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -1
+}
+remote_main() { net "origin/main の取得" git ls-remote "$REPO_URL" refs/heads/main | cut -f1; }
+claude_configs() {
+  if [ -n "${SPECTER_CLAUDE_CONFIGS:-}" ]; then
+    tr ':' '\n' <<<"$SPECTER_CLAUDE_CONFIGS"
+  else
+    printf '%s\n' "$HOME/.claude.json"
+    local f; for f in "$HOME"/.cam/profiles/*/.claude.json; do [ -f "$f" ] && printf '%s\n' "$f"; done
+  fi
+  return 0
+}
+# MCP の args が指す場所を、人が読める形にする
+describe_mcp_path() {
+  local p="$1" dir sha
+  case "$p" in
+    "$MCP_ENTRY")
+      if [ -L "$MCP_CURRENT" ]; then sha=$(basename "$(readlink "$MCP_CURRENT")"); echo "${sha:0:9}（$MCP_CURRENT）"
+      else echo "未設定（$MCP_CURRENT が無い）"; fi ;;
+    "$MCP_ROOT"/*/src/index.ts)
+      sha=${p#"$MCP_ROOT/"}; sha=${sha%%/*}; echo "${sha:0:9}（固定のパス）" ;;
+    */agents-mcp/src/index.ts)
+      dir=${p%/agents-mcp/src/index.ts}
+      if git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
+        local head dirty=""
+        head=$(git -C "$dir" rev-parse --short=9 HEAD)
+        git -C "$dir" diff --quiet HEAD -- agents-mcp 2>/dev/null || dirty="、agents-mcp に未コミットの変更あり"
+        echo "$head（作業ツリー $dir の HEAD$dirty）"
+      else echo "不明（$p）"; fi ;;
+    "") echo "登録なし" ;;
+    *) echo "不明（$p）" ;;
+  esac
+}
+
+# ---- 状態の表示 ----
+cmd_status() {
+  local inst inst_at inst_src run_pid run_at origin_main tag pending
+  inst=$(installed_commit)
+  inst_at=$(state_get '.installed_at_epoch')
+  if [ -n "$inst_at" ] && [ "$(state_get '.installed_commit')" = "$inst" ]; then inst_src="記録"
+  elif [ -d "$APP" ]; then inst_at=$(stat -f %m "$APP"); inst_src="推定: bundle の mtime"
+  fi
+  echo "Specter の状態（$(date '+%Y-%m-%d %H:%M:%S')）"
+  if [ -d "$APP" ]; then
+    printf '  入っているアプリ   : %s  %s  入れた時刻 %s（%s）\n' "$APP" "${inst:-コミット不明}" "$(fmt_epoch "$inst_at")" "$inst_src"
+  else
+    printf '  入っているアプリ   : %s が無い\n' "$APP"
+  fi
+  local procs; procs=$(running_app)
+  if [ -n "$procs" ]; then
+    while read -r run_pid run_at; do
+      printf '  動いているアプリ   : pid %s  起動 %s\n' "$run_pid" "$(fmt_epoch "$run_at")"
+      if [ -n "$inst_at" ] && [ "$run_at" -lt "$inst_at" ]; then pending=1; fi
+    done <<<"$procs"
+  else
+    echo "  動いているアプリ   : 起動していない"
+  fi
+  if [ -n "${pending:-}" ]; then
+    echo "  再起動待ち         : はい（入れ替えた版は、Specter を開き直すと動く）"
+  else
+    echo "  再起動待ち         : いいえ"
+  fi
+  local note=""
+  origin_main=$( (remote_main) 2>&1) || origin_main="取得できない: $origin_main"
+  if [[ "$origin_main" =~ ^[0-9a-f]{40}$ ]]; then
+    if [ "$origin_main" = "$inst" ]; then note="（入っている版と同じ）"
+    else note="（入っている版と違う。specter update で更新できる）"; fi
+  fi
+  printf '  origin/main        : %s%s\n' "$origin_main" "$note"
+  echo "  MCP（specter-agents の args が指すコミット）:"
+  local f p
+  while read -r f; do
+    [ -f "$f" ] || { printf '    %-48s ファイルが無い\n' "$f"; continue; }
+    p=$(jq -r '.mcpServers["specter-agents"].args[-1] // empty' "$f" 2>/dev/null || true)
+    printf '    %-48s %s\n' "${f/#$HOME/~}" "$(describe_mcp_path "$p")"
+  done < <(claude_configs)
+  tag=$( (latest_upstream_tag) 2>&1) || tag="取得できない: $tag"
+  printf '  本家の最新タグ     : %s%s\n' "$tag" "$(upstream_tag_note "$tag")"
+  local fails; fails=$(state_get '.failures')
+  if [ -n "$fails" ] && [ "$fails" != 0 ]; then
+    printf '  最後の失敗         : %s（%s、通算 %s 回）\n' "$(state_get '.last_error')" "$(state_get '.last_error_at')" "$fails"
+  fi
+}
+upstream_tag_note() {
+  local tag="$1"
+  [[ "$tag" =~ ^v[0-9] ]] || return 0
+  if [ -d "$RELEASE/.git" ] && git -C "$RELEASE" rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null 2>&1 &&
+     git -C "$RELEASE" rev-parse -q --verify "$REF" >/dev/null 2>&1; then
+    if git -C "$RELEASE" merge-base --is-ancestor "refs/tags/$tag" "$REF"; then echo "（$REF に取り込み済み）"
+    else echo "（$REF に未取り込み。specter update がブランチ upstream/$tag で PR を出す）"; fi
+  else
+    echo "（取り込み済みかは release の checkout が無いと分からない）"
+  fi
+}
+
+# ---- release の checkout ----
+ensure_release() {
+  if [ ! -d "$RELEASE/.git" ]; then
+    [ ! -e "$RELEASE" ] || die "$RELEASE が git の checkout ではない。中身を見て片付けてから走らせる"
+    say "release の checkout を作る: $REPO_URL → $RELEASE"
+    mkdir -p "$SPECTER_HOME"
+    net "clone" git clone --quiet "$REPO_URL" "$RELEASE"
+  fi
+  local url; url=$(git -C "$RELEASE" remote get-url origin)
+  [ "$url" = "$REPO_URL" ] || die "$RELEASE の origin が $url で、$REPO_URL ではない"
+  if ! git -C "$RELEASE" remote get-url upstream >/dev/null 2>&1; then
+    git -C "$RELEASE" remote add upstream "$UPSTREAM_URL"
+    git -C "$RELEASE" config --replace-all remote.upstream.fetch '+refs/tags/v*:refs/tags/v*'
+    git -C "$RELEASE" config remote.upstream.tagOpt --no-tags
+  fi
+}
+check_clean() {
+  local s; s=$(git -C "$RELEASE" status --porcelain)
+  [ -z "$s" ] || die "release の checkout（$RELEASE）が汚れているので止めた:
+$s
+ビルドの生成物なら .gitignore に足す。手で変えたものなら中身を見て片付ける"
+}
+
+# ---- MCP ----
+# コミットごとの場所に agents-mcp を出し、依存を入れ、initialize に応答するかを見る
+stage_mcp() {
+  local sha="$1" dir="$MCP_ROOT/$1" tmp
+  if [ -f "$dir/.specter-ok" ]; then say "MCP は用意済み: $dir"; return 0; fi
+  rm -rf "$dir"
+  mkdir -p "$MCP_ROOT"
+  tmp=$(mktemp -d "$MCP_ROOT/.staging.XXXXXX")
+  git -C "$RELEASE" archive "$sha" agents-mcp | tar -x -C "$tmp"
+  (cd "$tmp/agents-mcp" && net "bun install" bun install --frozen-lockfile --silent)
+  mcp_initialize_check "$tmp/agents-mcp" || { rm -rf "$tmp"; die "MCP（$sha）が initialize に応答しない"; }
+  printf '%s\n' "$sha" >"$tmp/agents-mcp/.specter-ok"
+  mv "$tmp/agents-mcp" "$dir"
+  rmdir "$tmp"
+  say "MCP を用意した: $dir"
+}
+# initialize を送って serverInfo が返るかを見る。本物の ~/.specter を触らないよう状態の置き場を一時ディレクトリにする
+mcp_initialize_check() {
+  local dir="$1" sd out
+  sd=$(mktemp -d)
+  out=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"specter-update","version":"1"}}}' |
+    SPECTER_AGENTS_STATE_DIR="$sd" SPECTER_AGENTS_MAX_DEPTH=2 perl -e 'alarm 20; exec @ARGV' bun run "$dir/src/index.ts" 2>/dev/null | head -1 || true)
+  rm -rf "$sd"
+  local name; name=$(jq -r '.result.serverInfo.name // empty' <<<"$out" 2>/dev/null || true)
+  [ -n "$name" ] || { echo "initialize の応答: ${out:-なし}" >&2; return 1; }
+  say "MCP の initialize に応答した: serverInfo.name=$name"
+}
+switch_mcp() {
+  local sha="$1"
+  ln -sfh "$sha" "$MCP_CURRENT"
+  say "MCP の current を $sha にした"
+}
+prune_mcp() { # current と前の版だけ残す
+  local keep1="$1" keep2="${2:-}" d
+  for d in "$MCP_ROOT"/*; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    case "$(basename "$d")" in "$keep1" | "$keep2") ;; *) rm -rf "$d"; say "古い MCP を消した: $d" ;; esac
+  done
+  rm -rf "$MCP_ROOT"/.staging.* 2>/dev/null || true
+}
+
+# ---- .claude.json の書き換え ----
+# 最上位の mcpServers["specter-agents"].args の最後を新しいパスにする。env など他の値は残す。
+# Claude Code が同じファイルを書き続けているので、読んでから書くまでに変わったら読み直す。
+rewrite_config() {
+  local f="$1" new="$2" backup_dir="$3" dry="$4"
+  [ -f "$f" ] || { say "  $f: ファイルが無いので飛ばす"; return 0; }
+  [ ! -L "$f" ] || f=$(cd "$(dirname "$f")" && realpath "$(readlink "$f")")
+  local cur env_before
+  cur=$(jq -r '.mcpServers["specter-agents"].args[-1] // empty' "$f")
+  [ -n "$cur" ] || { say "  $f: specter-agents の登録が無いので飛ばす"; return 0; }
+  if [ "$cur" = "$new" ]; then say "  $f: すでに $new"; return 0; fi
+  # 最上位以外に同じパスがあれば、どれを書き換えるべきか決められないので止める
+  local others
+  others=$(jq --arg p "$cur" -c '[paths(type == "string" and . == $p)] | map(select(.[0:3] != ["mcpServers","specter-agents","args"]))' "$f")
+  [ "$others" = "[]" ] || die "$f の最上位の mcpServers 以外にも $cur がある: $others。書き換えずに止めた"
+  if [ "$dry" = 1 ]; then say "  $f: $cur → $new（書き換える予定）"; return 0; fi
+  env_before=$(jq -cS '.mcpServers["specter-agents"].env // {}' "$f")
+  mkdir -p "$backup_dir"
+  local bk; bk="$backup_dir/$(printf '%s' "${f#/}" | tr '/' '_')"
+  local try m1 m2 tmp
+  for try in 1 2 3; do
+    m1=$(stat -f '%m %z' "$f")
+    cp -p "$f" "$bk"
+    tmp=$(mktemp "$(dirname "$f")/.claude.json.specter.XXXXXX")
+    jq --arg p "$new" '.mcpServers["specter-agents"].args[-1] = $p' "$f" >"$tmp"
+    chmod "$(stat -f %Lp "$f")" "$tmp"
+    [ -s "$tmp" ] || { rm -f "$tmp"; die "$f の書き換え結果が空になった"; }
+    m2=$(stat -f '%m %z' "$f")
+    if [ "$m1" = "$m2" ] && cmp -s "$f" "$bk"; then
+      mv -f "$tmp" "$f"
+      break
+    fi
+    rm -f "$tmp"
+    [ "$try" -lt 3 ] || die "$f が書き換えの間に変わり続けたので止めた"
+    sleep 1
+  done
+  # 読み戻す
+  local got env_after
+  got=$(jq -r '.mcpServers["specter-agents"].args[-1]' "$f")
+  env_after=$(jq -cS '.mcpServers["specter-agents"].env // {}' "$f")
+  [ "$got" = "$new" ] || die "$f を読み戻すと args が $got で、$new になっていない（退避: $bk）"
+  [ "$env_after" = "$env_before" ] || die "$f の env が変わった: $env_before → $env_after（退避: $bk）"
+  say "  $f: $cur → $got（env $env_after、退避 $bk）"
+}
+rewrite_configs() {
+  local dry="$1" backup_dir f
+  backup_dir="$UPD/backup/$(date +%Y%m%d-%H%M%S)"
+  say ".claude.json の specter-agents を $MCP_ENTRY に向ける"
+  while read -r f; do rewrite_config "$f" "$MCP_ENTRY" "$backup_dir" "$dry"; done < <(claude_configs)
+}
+
+# ---- アプリの入れ替え ----
+swap_app() {
+  local built="$1" sha="$2" staging
+  mkdir -p "$APP_DIR" "$PREV_DIR"
+  staging="$APP_DIR/.Specter.app.staging-$sha"
+  rm -rf "$staging"
+  cp -R "$built" "$staging"
+  codesign --verify --deep --strict "$staging" || { rm -rf "$staging"; die "組み上げた $staging の署名を確かめられない"; }
+  "$LSREGISTER" -u "$staging" 2>/dev/null || true
+  if [ -d "$APP" ]; then
+    if [ -d "$PREV_DIR/Specter.app" ]; then
+      "$LSREGISTER" -u "$PREV_DIR/Specter.app" 2>/dev/null || true
+      rm -rf "$PREV_DIR/Specter.app"
+    fi
+    mv "$APP" "$PREV_DIR/Specter.app"
+    "$LSREGISTER" -u "$PREV_DIR/Specter.app" 2>/dev/null || true
+  fi
+  mv "$staging" "$APP"
+  if [ "$APP_DIR" = "$HOME/Applications" ]; then "$LSREGISTER" -f "$APP"; fi
+  say "入れ替えた: $APP（前の版は $PREV_DIR/Specter.app）"
+}
+
+# ---- 本家のタグ ----
+# 本家の最新の安定版タグが main に入っていなければ、ブランチ upstream/<タグ> にマージして PR を出す。
+# 衝突したら PR を出さずに止める（終了コード 3）。main には直接入れない。
+upstream_step() {
+  local dry="$1" tag base
+  [ "${SPECTER_SKIP_UPSTREAM:-0}" = 1 ] && { say "本家タグの確認は飛ばした（SPECTER_SKIP_UPSTREAM=1）"; return 0; }
+  tag=$(latest_upstream_tag)
+  [ -n "$tag" ] || die "本家の安定版タグが見つからない"
+  if [ "$dry" = 1 ] && [ ! -d "$RELEASE/.git" ]; then say "本家の最新タグ: $tag（取り込み済みかは release の checkout ができてから分かる）"; return 0; fi
+  if [ "$dry" = 1 ]; then say "本家の最新タグ: $tag$(upstream_tag_note "$tag")"; return 0; fi
+  net "本家のタグ $tag の取得" git -C "$RELEASE" fetch --quiet --no-tags upstream "+refs/tags/$tag:refs/tags/$tag"
+  base="origin/main"
+  if git -C "$RELEASE" merge-base --is-ancestor "refs/tags/$tag" "$base"; then
+    say "本家の最新タグ $tag は main に取り込み済み"
+    return 0
+  fi
+  local branch="upstream/$tag"
+  if [ -n "$(net "origin の $branch の確認" git ls-remote --heads "$REPO_URL" "refs/heads/$branch")" ]; then
+    say "本家の $tag は未取り込み。ブランチ $branch はもう origin にある（PR の確認とマージを待つ）"
+    return 0
+  fi
+  local wt; wt=$(mktemp -d "$UPD/.merge.XXXXXX")
+  git -C "$RELEASE" worktree add --quiet -b "$branch" "$wt" "$base"
+  if ! git -C "$wt" merge --no-ff --no-edit -m "本家の $tag をマージする" "refs/tags/$tag" >/dev/null 2>"$UPD/merge.err"; then
+    local conflicts; conflicts=$(git -C "$wt" diff --name-only --diff-filter=U | head -50)
+    git -C "$wt" merge --abort 2>/dev/null || true
+    git -C "$RELEASE" worktree remove --force "$wt"
+    git -C "$RELEASE" branch -D "$branch" >/dev/null
+    printf 'エラー: 本家の %s を main にマージすると衝突する。PR は出していない。衝突したファイル:\n%s\n' "$tag" "$conflicts" >&2
+    log "本家 $tag のマージが衝突した: $conflicts"; record_failure "本家 $tag のマージが衝突した"
+    exit 3
+  fi
+  net "$branch の push" git -C "$wt" push --quiet origin "$branch"
+  local url
+  url=$(net "PR の作成" gh pr create --repo "$GH_REPO" --base main --head "$branch" \
+    --title "本家 $tag をマージする" \
+    --body "specter update が、本家（ghostty-org/ghostty）の安定版タグ $tag を main にマージしたブランチ。衝突は無かった。ビルドと動作を確かめてからマージする。")
+  git -C "$RELEASE" worktree remove --force "$wt"
+  say "本家の $tag をマージした PR を出した: $url"
+}
+
+# ---- update ----
+cmd_update() {
+  local dry="$DRY_RUN"
+  for c in git jq bun zig xcodebuild codesign perl; do
+    command -v "$c" >/dev/null || die "$c が見つからない"
+  done
+  if [ "$dry" = 1 ]; then cmd_dry_run; return; fi
+
+  mkdir -p "$UPD"
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    die "別の specter update が動いている（$LOCK）。動いていないなら $LOCK を消す"
+  fi
+  trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+  log "---- specter update 開始（ref $REF、入れ先 $APP）"
+
+  ensure_release
+  check_clean
+  net "origin の fetch" git -C "$RELEASE" fetch --quiet --prune origin
+  local target; target=$(git -C "$RELEASE" rev-parse "$REF^{commit}") || die "$REF が見つからない"
+  local inst; inst=$(installed_commit)
+  say "入っている版: ${inst:-不明}  ビルドする版: $target（$REF）"
+
+  if [ "$inst" = "$target" ] && [ "${SPECTER_FORCE:-0}" != 1 ]; then
+    say "アプリは最新。ビルドしない"
+  else
+    git -C "$RELEASE" checkout --quiet --detach "$target"
+    check_clean
+    say "ビルドする（$BUILD_CMD、ログは $UPD/build.log）"
+    if ! (cd "$RELEASE" && $BUILD_CMD) >"$UPD/build.log" 2>&1; then
+      tail -20 "$UPD/build.log" >&2
+      die "ビルドに失敗したので入れ替えない（ログ: $UPD/build.log）"
+    fi
+    check_clean
+    local built="$RELEASE/macos/build/Specter.app" got
+    [ -d "$built" ] || die "ビルドの成果物が無い: $built"
+    got=$(plist_get "$built" SpecterCommit)
+    [ "$got" = "$target" ] || die "組み上げた版の SpecterCommit が $got で、$target ではない"
+    [ "$(plist_get "$built" SpecterDirty)" = false ] || die "組み上げた版が汚れた checkout から作られている"
+    codesign --verify --deep --strict "$built" || die "組み上げた版の署名を確かめられない"
+    stage_mcp "$target"
+    local prev_mcp=""
+    [ -L "$MCP_CURRENT" ] && prev_mcp=$(basename "$(readlink "$MCP_CURRENT")")
+    swap_app "$built" "$target"
+    switch_mcp "$target"
+    state_put --arg c "$target" --arg p "${inst:-}" --arg t "$(date +%s)" \
+      '.installed_commit = $c | .previous_commit = $p | .installed_at_epoch = ($t | tonumber) | .failures = 0'
+    prune_mcp "$target" "$prev_mcp"
+    install_cli quiet
+  fi
+  # アプリが最新でも、MCP がまだ同じコミットを指していなければそろえる
+  if [ "$(basename "$(readlink "$MCP_CURRENT" 2>/dev/null || true)")" != "$target" ]; then
+    stage_mcp "$target"
+    switch_mcp "$target"
+  fi
+  rewrite_configs 0
+  upstream_step 0
+  echo
+  cmd_status
+}
+cmd_dry_run() {
+  say "[dry-run] 何も書き換えない"
+  local target inst
+  target=$(remote_main)
+  inst=$(installed_commit)
+  say "入っている版: ${inst:-不明}（$APP）"
+  if [ "$REF" = origin/main ]; then say "origin/main: $target"
+  else say "ビルドする ref: $REF（dry-run では ls-remote の main だけ見る。main は $target）"; fi
+  if [ ! -d "$RELEASE/.git" ]; then say "release の checkout が無いので clone する: $REPO_URL → $RELEASE"
+  else
+    local s; s=$(git -C "$RELEASE" status --porcelain)
+    if [ -n "$s" ]; then say "release の checkout が汚れているので、本番では止まる:"; say "$s"; fi
+  fi
+  if [ "$REF" = origin/main ] && [ "$inst" = "$target" ]; then say "アプリは最新。ビルドしない"
+  else
+    say "ビルドする: (cd $RELEASE && git checkout --detach ${target:0:9} && $BUILD_CMD)"
+    say "MCP を用意する: $MCP_ROOT/<コミット>（git archive、bun install --frozen-lockfile、initialize の確認）"
+    say "入れ替える: $APP → $PREV_DIR/Specter.app、組み上げた版 → $APP（動いているアプリは再起動しない）"
+    say "MCP の current を切り替える: $MCP_CURRENT → <コミット>"
+  fi
+  rewrite_configs 1
+  upstream_step 1
+}
+
+install_cli() {
+  local quiet="${1:-}" src dst="$SPECTER_HOME/bin/specter" tmp
+  src="$RELEASE/scripts/specter"
+  [ -f "$src" ] || src="$0"
+  mkdir -p "$SPECTER_HOME/bin" "$(dirname "$CLI_LINK")"
+  tmp=$(mktemp "$SPECTER_HOME/bin/.specter.XXXXXX")
+  cp "$src" "$tmp"; chmod 755 "$tmp"; mv -f "$tmp" "$dst"
+  if [ -L "$CLI_LINK" ] || [ ! -e "$CLI_LINK" ]; then ln -sfh "$dst" "$CLI_LINK"
+  else die "$CLI_LINK が既にあり、シンボリックリンクではない"; fi
+  [ -n "$quiet" ] || say "$CLI_LINK → $dst（元: $src）"
+}
+
+usage() {
+  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+  exit 2
+}
+
+main() {
+  local sub="${1:-}"; shift || true
+  case "$sub" in
+    update)
+      local status=0
+      for a in "$@"; do
+        case "$a" in
+          --dry-run) DRY_RUN=1 ;;
+          --status) status=1 ;;
+          *) usage ;;
+        esac
+      done
+      if [ "$status" = 1 ]; then DRY_RUN=1; cmd_status; else cmd_update; fi
+      ;;
+    status) DRY_RUN=1; cmd_status ;;
+    install-cli) DRY_RUN=1; install_cli ;;
+    -h | --help | help | "") usage ;;
+    *) usage ;;
+  esac
+}
+
+main "$@"
+exit $?

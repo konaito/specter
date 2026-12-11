@@ -146,6 +146,20 @@ cp -R "$SRC" "$OUT"
 cp macos/Specter.icns "$OUT/Contents/Resources/Ghostty.icns"
 /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$OUT/Contents/Info.plist" 2>/dev/null || true
 
+# どのコミットから作ったかを Info.plist に書く（署名より前に書かないと署名が壊れる）。
+# GhosttyCommit は About の表示に使われる短い形、SpecterCommit は完全な形。
+# 追跡しているファイルに変更があれば SpecterDirty を true にする（specter update は汚れた checkout ではビルドしない）。
+COMMIT=$(git rev-parse HEAD)
+if git diff --quiet HEAD -- 2>/dev/null; then DIRTY=false; else DIRTY=true; fi
+PLIST="$OUT/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :GhosttyCommit ${COMMIT:0:9}" "$PLIST"
+for kv in "SpecterCommit string $COMMIT" "SpecterDirty bool $DIRTY" \
+          "SpecterBuiltAt string $(date -u +%Y-%m-%dT%H:%M:%SZ)"; do
+  set -- $kv
+  /usr/libexec/PlistBuddy -c "Delete :$1" "$PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :$1 $2 $3" "$PLIST"
+done
+
 # ---- 署名（identity は最初に決めた SIGN_ID）----
 SPARKLE="$OUT/Contents/Frameworks/Sparkle.framework"
 if [ -d "$SPARKLE" ]; then
@@ -163,7 +177,7 @@ sign "$OUT"
 echo "signed with: $SIGN_NAME ($SIGN_ID)"
 check_designated "$OUT" || { echo "エラー: 署名の確認に失敗したのでインストールしない" >&2; exit 1; }
 
-for k in CFBundleIdentifier CFBundleName CFBundleDisplayName; do
+for k in CFBundleIdentifier CFBundleName CFBundleDisplayName GhosttyCommit SpecterCommit SpecterDirty; do
   printf '%s = %s\n' "$k" "$(/usr/libexec/PlistBuddy -c "Print :$k" "$OUT/Contents/Info.plist")"
 done
 
