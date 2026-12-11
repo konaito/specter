@@ -124,7 +124,7 @@ running_app() {
   local exe="$APP/Contents/MacOS/ghostty" pid line lstart
   while read -r pid line; do
     [ "$line" = "$exe" ] || continue
-    lstart=$(LC_ALL=C ps -o lstart= -p "$pid" | sed 's/^ *//')
+    lstart=$(LC_ALL=C ps -o lstart= -p "$pid" | sed -e 's/^ *//' -e 's/ *$//')
     printf '%s %s\n' "$pid" "$(LC_ALL=C date -j -f '%a %b %d %T %Y' "$lstart" +%s)"
   done < <(ps -axo pid=,comm= | sed 's/^ *//')
 }
@@ -148,7 +148,7 @@ describe_mcp_path() {
   local p="$1" dir sha
   case "$p" in
     "$MCP_ENTRY")
-      if [ -L "$MCP_CURRENT" ]; then sha=$(basename "$(readlink "$MCP_CURRENT")"); echo "${sha:0:9}（$MCP_CURRENT）"
+      if [ -L "$MCP_CURRENT" ]; then sha=$(basename "$(readlink "$MCP_CURRENT")"); echo "${sha:0:9}（${MCP_CURRENT}）"
       else echo "未設定（$MCP_CURRENT が無い）"; fi ;;
     "$MCP_ROOT"/*/src/index.ts)
       sha=${p#"$MCP_ROOT/"}; sha=${sha%%/*}; echo "${sha:0:9}（固定のパス）" ;;
@@ -158,10 +158,10 @@ describe_mcp_path() {
         local head dirty=""
         head=$(git -C "$dir" rev-parse --short=9 HEAD)
         git -C "$dir" diff --quiet HEAD -- agents-mcp 2>/dev/null || dirty="、agents-mcp に未コミットの変更あり"
-        echo "$head（作業ツリー $dir の HEAD$dirty）"
-      else echo "不明（$p）"; fi ;;
+        echo "${head}（作業ツリー $dir の HEAD${dirty}）"
+      else echo "不明（${p}）"; fi ;;
     "") echo "登録なし" ;;
-    *) echo "不明（$p）" ;;
+    *) echo "不明（${p}）" ;;
   esac
 }
 
@@ -194,7 +194,8 @@ cmd_status() {
     echo "  再起動待ち         : いいえ"
   fi
   local note=""
-  origin_main=$( (remote_main) 2>&1) || origin_main="取得できない: $origin_main"
+  origin_main=$( (remote_main) 2>&1) || origin_main="取得できない: ${origin_main}"
+  [ -n "$origin_main" ] || origin_main="main が無い（${REPO_URL}）"
   if [[ "$origin_main" =~ ^[0-9a-f]{40}$ ]]; then
     if [ "$origin_main" = "$inst" ]; then note="（入っている版と同じ）"
     else note="（入っている版と違う。specter update で更新できる）"; fi
@@ -244,7 +245,7 @@ ensure_release() {
 }
 check_clean() {
   local s; s=$(git -C "$RELEASE" status --porcelain)
-  [ -z "$s" ] || die "release の checkout（$RELEASE）が汚れているので止めた:
+  [ -z "$s" ] || die "release の checkout（${RELEASE}）が汚れているので止めた:
 $s
 ビルドの生成物なら .gitignore に足す。手で変えたものなら中身を見て片付ける"
 }
@@ -259,7 +260,7 @@ stage_mcp() {
   tmp=$(mktemp -d "$MCP_ROOT/.staging.XXXXXX")
   git -C "$RELEASE" archive "$sha" agents-mcp | tar -x -C "$tmp"
   (cd "$tmp/agents-mcp" && net "bun install" bun install --frozen-lockfile --silent)
-  mcp_initialize_check "$tmp/agents-mcp" || { rm -rf "$tmp"; die "MCP（$sha）が initialize に応答しない"; }
+  mcp_initialize_check "$tmp/agents-mcp" || { rm -rf "$tmp"; die "MCP（${sha}）が initialize に応答しない"; }
   printf '%s\n' "$sha" >"$tmp/agents-mcp/.specter-ok"
   mv "$tmp/agents-mcp" "$dir"
   rmdir "$tmp"
@@ -304,8 +305,8 @@ rewrite_config() {
   # 最上位以外に同じパスがあれば、どれを書き換えるべきか決められないので止める
   local others
   others=$(jq --arg p "$cur" -c '[paths(type == "string" and . == $p)] | map(select(.[0:3] != ["mcpServers","specter-agents","args"]))' "$f")
-  [ "$others" = "[]" ] || die "$f の最上位の mcpServers 以外にも $cur がある: $others。書き換えずに止めた"
-  if [ "$dry" = 1 ]; then say "  $f: $cur → $new（書き換える予定）"; return 0; fi
+  [ "$others" = "[]" ] || die "$f の最上位の mcpServers 以外にも $cur がある: ${others}。書き換えずに止めた"
+  if [ "$dry" = 1 ]; then say "  $f: $cur → ${new}（書き換える予定）"; return 0; fi
   env_before=$(jq -cS '.mcpServers["specter-agents"].env // {}' "$f")
   mkdir -p "$backup_dir"
   local bk; bk="$backup_dir/$(printf '%s' "${f#/}" | tr '/' '_')"
@@ -330,9 +331,9 @@ rewrite_config() {
   local got env_after
   got=$(jq -r '.mcpServers["specter-agents"].args[-1]' "$f")
   env_after=$(jq -cS '.mcpServers["specter-agents"].env // {}' "$f")
-  [ "$got" = "$new" ] || die "$f を読み戻すと args が $got で、$new になっていない（退避: $bk）"
-  [ "$env_after" = "$env_before" ] || die "$f の env が変わった: $env_before → $env_after（退避: $bk）"
-  say "  $f: $cur → $got（env $env_after、退避 $bk）"
+  [ "$got" = "$new" ] || die "$f を読み戻すと args が $got で、$new になっていない（退避: ${bk}）"
+  [ "$env_after" = "$env_before" ] || die "$f の env が変わった: $env_before → ${env_after}（退避: ${bk}）"
+  say "  $f: $cur → ${got}（env ${env_after}、退避 ${bk}）"
 }
 rewrite_configs() {
   local dry="$1" backup_dir f
@@ -360,7 +361,7 @@ swap_app() {
   fi
   mv "$staging" "$APP"
   if [ "$APP_DIR" = "$HOME/Applications" ]; then "$LSREGISTER" -f "$APP"; fi
-  say "入れ替えた: $APP（前の版は $PREV_DIR/Specter.app）"
+  say "入れ替えた: ${APP}（前の版は $PREV_DIR/Specter.app）"
 }
 
 # ---- 本家のタグ ----
@@ -371,14 +372,15 @@ upstream_step() {
   [ "${SPECTER_SKIP_UPSTREAM:-0}" = 1 ] && { say "本家タグの確認は飛ばした（SPECTER_SKIP_UPSTREAM=1）"; return 0; }
   tag=$(latest_upstream_tag)
   [ -n "$tag" ] || die "本家の安定版タグが見つからない"
-  if [ "$dry" = 1 ] && [ ! -d "$RELEASE/.git" ]; then say "本家の最新タグ: $tag（取り込み済みかは release の checkout ができてから分かる）"; return 0; fi
+  if [ "$dry" = 1 ] && [ ! -d "$RELEASE/.git" ]; then say "本家の最新タグ: ${tag}（取り込み済みかは release の checkout ができてから分かる）"; return 0; fi
   if [ "$dry" = 1 ]; then say "本家の最新タグ: $tag$(upstream_tag_note "$tag")"; return 0; fi
   net "本家のタグ $tag の取得" git -C "$RELEASE" fetch --quiet --no-tags upstream "+refs/tags/$tag:refs/tags/$tag"
-  base="origin/main"
+  base="$REF"
   if git -C "$RELEASE" merge-base --is-ancestor "refs/tags/$tag" "$base"; then
-    say "本家の最新タグ $tag は main に取り込み済み"
+    say "本家の最新タグ $tag は $base に取り込み済み"
     return 0
   fi
+  [ "$base" = origin/main ] || { say "本家の $tag は $base に未取り込み。PR は origin/main を対象にしたときだけ出す"; return 0; }
   local branch="upstream/$tag"
   if [ -n "$(net "origin の $branch の確認" git ls-remote --heads "$REPO_URL" "refs/heads/$branch")" ]; then
     say "本家の $tag は未取り込み。ブランチ $branch はもう origin にある（PR の確認とマージを待つ）"
@@ -414,24 +416,24 @@ cmd_update() {
 
   mkdir -p "$UPD"
   if ! mkdir "$LOCK" 2>/dev/null; then
-    die "別の specter update が動いている（$LOCK）。動いていないなら $LOCK を消す"
+    die "別の specter update が動いている（${LOCK}）。動いていないなら $LOCK を消す"
   fi
   trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
-  log "---- specter update 開始（ref $REF、入れ先 $APP）"
+  log "---- specter update 開始（ref ${REF}、入れ先 ${APP}）"
 
   ensure_release
   check_clean
   net "origin の fetch" git -C "$RELEASE" fetch --quiet --prune origin
   local target; target=$(git -C "$RELEASE" rev-parse "$REF^{commit}") || die "$REF が見つからない"
   local inst; inst=$(installed_commit)
-  say "入っている版: ${inst:-不明}  ビルドする版: $target（$REF）"
+  say "入っている版: ${inst:-不明}  ビルドする版: ${target}（${REF}）"
 
   if [ "$inst" = "$target" ] && [ "${SPECTER_FORCE:-0}" != 1 ]; then
     say "アプリは最新。ビルドしない"
   else
     git -C "$RELEASE" checkout --quiet --detach "$target"
     check_clean
-    say "ビルドする（$BUILD_CMD、ログは $UPD/build.log）"
+    say "ビルドする（${BUILD_CMD}、ログは $UPD/build.log）"
     if ! (cd "$RELEASE" && $BUILD_CMD) >"$UPD/build.log" 2>&1; then
       tail -20 "$UPD/build.log" >&2
       die "ビルドに失敗したので入れ替えない（ログ: $UPD/build.log）"
@@ -468,19 +470,20 @@ cmd_dry_run() {
   local target inst
   target=$(remote_main)
   inst=$(installed_commit)
-  say "入っている版: ${inst:-不明}（$APP）"
+  say "入っている版: ${inst:-不明}（${APP}）"
   if [ "$REF" = origin/main ]; then say "origin/main: $target"
-  else say "ビルドする ref: $REF（dry-run では ls-remote の main だけ見る。main は $target）"; fi
+  else say "ビルドする ref: ${REF}（dry-run では ls-remote の main だけ見る。main は ${target}）"; fi
   if [ ! -d "$RELEASE/.git" ]; then say "release の checkout が無いので clone する: $REPO_URL → $RELEASE"
   else
     local s; s=$(git -C "$RELEASE" status --porcelain)
     if [ -n "$s" ]; then say "release の checkout が汚れているので、本番では止まる:"; say "$s"; fi
   fi
-  if [ "$REF" = origin/main ] && [ "$inst" = "$target" ]; then say "アプリは最新。ビルドしない"
+  if [ -z "$target" ]; then say "origin に main が無いので、本番では止まる（${REPO_URL}）"
+  elif [ "$REF" = origin/main ] && [ "$inst" = "$target" ]; then say "アプリは最新。ビルドしない"
   else
     say "ビルドする: (cd $RELEASE && git checkout --detach ${target:0:9} && $BUILD_CMD)"
     say "MCP を用意する: $MCP_ROOT/<コミット>（git archive、bun install --frozen-lockfile、initialize の確認）"
-    say "入れ替える: $APP → $PREV_DIR/Specter.app、組み上げた版 → $APP（動いているアプリは再起動しない）"
+    say "入れ替える: $APP → $PREV_DIR/Specter.app、組み上げた版 → ${APP}（動いているアプリは再起動しない）"
     say "MCP の current を切り替える: $MCP_CURRENT → <コミット>"
   fi
   rewrite_configs 1
@@ -496,7 +499,7 @@ install_cli() {
   cp "$src" "$tmp"; chmod 755 "$tmp"; mv -f "$tmp" "$dst"
   if [ -L "$CLI_LINK" ] || [ ! -e "$CLI_LINK" ]; then ln -sfh "$dst" "$CLI_LINK"
   else die "$CLI_LINK が既にあり、シンボリックリンクではない"; fi
-  [ -n "$quiet" ] || say "$CLI_LINK → $dst（元: $src）"
+  [ -n "$quiet" ] || say "$CLI_LINK → ${dst}（元: ${src}）"
 }
 
 usage() {
