@@ -1,0 +1,14 @@
+# test: terminalId が空のまま動いている子
+diff --git a/src/core.ts b/src/core.ts
+index ea9df9cf9..43f082686 100644
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -72,7 +72,7 @@ export function isLive(st: Liveness) { return st !== "closed" && st !== "exited"
+ // 次の子の anchor にする、いちばん後の子。terminalId が空の子（split が投げた後に起動し、記録がまだ直っていない子）は、
+ // 割ると -1719 で落ちるので飛ばす（konaito/specter#5）
+ export function lastWithPane(liveKids: AgentRecord[]): AgentRecord | undefined {
+-  return liveKids.filter((c) => c.terminalId).at(-1);
++  return liveKids.at(-1);
+ }
+ 
+ // 引き継ぐ相手: 自分と同じペインで、自分と同じ親・同じ深さにいて、閉じていない Claude の記録のうち、セッションが終わっているもの。

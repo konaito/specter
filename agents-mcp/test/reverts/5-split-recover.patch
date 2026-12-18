@@ -1,0 +1,14 @@
+# test: split が投げ
+diff --git a/src/core.ts b/src/core.ts
+index ea9df9cf9..278db1c95 100644
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -567,7 +567,7 @@ export function createCore(w: World) {
+     try {
+       split = w.split({ anchor: anchor.terminalId, direction, cwd, command, ...(span.length ? { span } : {}) });
+     } catch (e) {
+-      const found = e instanceof NotInSpecter ? null : launchedPane(sessionId);
++      const found = null as { id: string; tty: string } | null;
+       if (!found) {
+         // 割れなかった予約は閉じた記録として残す（記録は消さない）
+         store.update((reg) => { const r = reg.agents[sessionId]; if (r) r.closedAt = new Date(w.now()).toISOString(); });
