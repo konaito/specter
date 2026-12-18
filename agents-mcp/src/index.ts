@@ -106,12 +106,13 @@ if (IN_SPECTER) {
     },
   }, async (a) => run(() => {
     const self = core.resolveSelf();
-    const { rec, anchor, direction, started, equalized, span, narrowed } = core.spawnChild(self, a);
+    const { rec, anchor, direction, started, equalized, span, narrowed, recovered } = core.spawnChild(self, a);
     const where = anchor.sessionId === self.rec.sessionId ? "自分" : `子 ${anchor.name}`;
     const target = span.length && !narrowed ? `${where}とその子孫のペイン${span.length}枚をまとめた範囲` : `${where} のペイン`;
     return [
       `子「${rec.name}」を起動した。`,
-      `- 置き場所: ${target}を${direction === "down" ? "下" : "右"}に分割${equalized ? "し、タブ内の分割の幅をそろえた" : "（幅をそろえる equalize_splits は失敗した）"}`,
+      `- 置き場所: ${target}を${direction === "down" ? "下" : "右"}に分割${recovered ? "" : equalized ? "し、タブ内の分割の幅をそろえた" : "（幅をそろえる equalize_splits は失敗した）"}`,
+      recovered ? `- 注意: 分割の AppleScript は失敗した（${recovered.split("。")[0]}）が、子のコマンドがペイン ${rec.tty} で起動していたので、そのペインを子の記録に入れた。幅はそろえていない` : "",
       narrowed ? `- 注意: 古い Specter.app なので範囲ごと割れず、${where}のペイン1枚を割った。${where}の子孫のペインは新しい子の列に入らない。Specter.app を新しくすると直る` : "",
       `- 深さ: ${rec.depth} / 上限 ${MAX_DEPTH}`,
       `- 権限モード: ${rec.permissionMode}`,

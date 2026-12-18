@@ -1,12 +1,14 @@
 # test: spawn の速さ: 本物の World の split
+diff --git a/src/world.ts b/src/world.ts
+index c6d8286da..8a373b954 100644
 --- a/src/world.ts
 +++ b/src/world.ts
-@@ -165,7 +165,7 @@
+@@ -164,7 +164,7 @@ export function realWorld(env: Record<string, string | undefined> = process.env,
      terminals: specterTerminals,
      findPane: (own, terms) => findPane(own.host, own.pid, terms),
      permissionMode: (own) => own.host === "grok" ? grokPermissionModeOf(own.pid) : claudePermissionMode(own.pid),
 -    split: (p) => splitIfRunning(p, run),
 +    split: (p) => splitWith(p, run),
+     launchedTty,
      equalize: (id) => osa(equalizeScript(id)) === "true",
      closeTerminal: (id) => { osa(closeScript(id)); },
-     focus: (id) => { osa(focusScript(id)); },

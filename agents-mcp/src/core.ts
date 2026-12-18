@@ -27,6 +27,8 @@ export type World = {
   // span があれば、anchor と span のペインを全部含む最小の部分木を割る（Specter の split … spanning）。
   // 古い Specter.app が spanning を知らず anchor のペイン1枚だけを割ったときは narrowed を true にする
   split(p: { anchor: string; direction: Direction; cwd: string; command: string; span?: string[] }): { id: string; tty: string; equalized: boolean; narrowed?: boolean };
+  // 引数に --session-id <sessionId> を持つプロセスの tty（Apple event を使わない）。split が投げた後に、子が起動していたかを見る（konaito/specter#5）
+  launchedTty(sessionId: string): string | null;
   equalize(terminalId: string): boolean;
   closeTerminal(terminalId: string): void;
   focus(terminalId: string): void;
@@ -66,6 +68,12 @@ export function liveness(r: AgentRecord, sessions: Map<string, SessionInfo>, pan
 }
 
 export function isLive(st: Liveness) { return st !== "closed" && st !== "exited"; }
+
+// 次の子の anchor にする、いちばん後の子。terminalId が空の子（split が投げた後に起動し、記録がまだ直っていない子）は、
+// 割ると -1719 で落ちるので飛ばす（konaito/specter#5）
+export function lastWithPane(liveKids: AgentRecord[]): AgentRecord | undefined {
+  return liveKids.filter((c) => c.terminalId).at(-1);
+}
 
 // 引き継ぐ相手: 自分と同じペインで、自分と同じ親・同じ深さにいて、閉じていない Claude の記録のうち、セッションが終わっているもの。
 // 同じ親・同じ深さに限るので、子を移しても深さ（I2）は変わらず、輪もできない。
@@ -181,7 +189,6 @@ ${parentLine}
 - 作業ディレクトリ: ${p.cwd}
 
 ## 守ること
-- 最初に specter-agents の whoami で自分の位置を確かめてから始める。
 ${reportLine}
 - 最初の文の1行目に「from agent:<ノード>/<親の ID の先頭8文字>/specter via <ノード>」があれば、Claude Town と ccn が親子をたどるための行。この行があっても、報告のしかたは上のとおりで変わらない。
 - 進み具合が変わったら set_status で状態を残す（working / blocked / waiting / done）。ツリーを見る全員に見える。
@@ -235,7 +242,7 @@ export function createCore(w: World) {
     return terminals;
   }
 
-  // 起動直後に、自分とペインを先に求めておく（子は起動してすぐ whoami を呼ぶので、その待ちを減らす）。レジストリには書かない
+  // 起動直後に、自分とペインを先に求めておく（最初の道具の待ちを減らす）。レジストリには書かない
   function warm(): void {
     if (!w.inSpecter) return;
     const own = findOwn();
@@ -441,6 +448,7 @@ export function createCore(w: World) {
     const adoption = adoptionLines(reg, me, sessions, self.terms);
     const liveKids = kids.filter((_, i) => isLive(states[i]));
     const live = liveKids.length;
+    const nextAnchor = lastWithPane(liveKids);
     const slots = slotKids(me, reg, sessions, self.terms);
     const canSpawn = me.depth + 1 > MAX_DEPTH ? 0 : Math.max(0, MAX_CHILDREN - slots.kids.length);
     const myStatus = store.statusOf(me);
@@ -466,7 +474,7 @@ export function createCore(w: World) {
       `子（${kids.length}人、動いているのは${live}人）:`,
       ...(kidLines.length ? kidLines : ["  なし"]),
       `あと作れる子: ${canSpawn}人${me.depth + 1 > MAX_DEPTH ? "（深さの上限なので作れない）" : slots.idle.length ? `（claude が終わってペインが残っている子 ${slots.idle.map((c) => c.name).join(", ")} も数えている。close_child で閉じると空く）` : ""}`,
-      `次に子を作ると: ${live === 0 ? "自分のペインの下に分割" : `直前の子 ${liveKids.at(-1)?.name} の右に分割`}`,
+      `次に子を作ると: ${nextAnchor ? `直前の子 ${nextAnchor.name} の右に分割` : "自分のペインの下に分割"}`,
     ].filter(Boolean).join("\n");
   }
 
@@ -510,8 +518,9 @@ export function createCore(w: World) {
     // 配置の規則: 最初の子は自分の下、2人目以降は直前の子の右。
     // 割るのは anchor のペイン1枚ではなく、anchor とその子孫のペインをまとめた範囲（span）。
     // こうすると各子が1つの列を持ち、孫はその親の列の中に並ぶ。孫を兄弟より先に作っても、兄弟は孫ごとの列の右に入る。
-    const anchor = liveKids.length === 0 ? me : liveKids[liveKids.length - 1];
-    const direction: Direction = liveKids.length === 0 ? "down" : "right";
+    const prev = lastWithPane(liveKids);
+    const anchor = prev ?? me;
+    const direction: Direction = prev ? "right" : "down";
     const span = descendantPanes(reg0, anchor, self.terms);
 
     const cwd = a.cwd ?? self.session.cwd;
@@ -554,12 +563,19 @@ export function createCore(w: World) {
     // 直前の子のペインを半分に割るので、そのままだと子の幅が 4:2:1:1 になる。
     // 分割の直後に equalize_splits でタブ全体の比率を葉の数に合わせ、子の列を等幅にする。
     let split: ReturnType<World["split"]>;
+    let recovered: string | undefined;
     try {
       split = w.split({ anchor: anchor.terminalId, direction, cwd, command, ...(span.length ? { span } : {}) });
     } catch (e) {
-      // 割れなかった予約は閉じた記録として残す（記録は消さない）
-      store.update((reg) => { const r = reg.agents[sessionId]; if (r) r.closedAt = new Date(w.now()).toISOString(); });
-      throw e;
+      const found = e instanceof NotInSpecter ? null : launchedPane(sessionId);
+      if (!found) {
+        // 割れなかった予約は閉じた記録として残す（記録は消さない）
+        store.update((reg) => { const r = reg.agents[sessionId]; if (r) r.closedAt = new Date(w.now()).toISOString(); });
+        throw e;
+      }
+      // 幅そろえは、まだ応答しない Specter にもう一度 osascript を送ることになるので試さない
+      split = { ...found, equalized: false };
+      recovered = e instanceof Error ? e.message : String(e);
     }
     const { id: terminalId, tty, equalized } = split;
     const narrowed = split.narrowed === true;
@@ -576,7 +592,18 @@ export function createCore(w: World) {
       if (w.sessions().has(sessionId)) { started = true; break; }
       w.sleep(50);
     }
-    return { rec, anchor, direction, started, equalized, span, narrowed };
+    return { rec, anchor, direction, started, equalized, span, narrowed, recovered };
+  }
+
+  // split が時間切れなどで投げても、Specter がペインを割って子のコマンドを起こしていることがある（konaito/specter#5、2026-12-11 iwate-lean）。
+  // 探す途中で投げたとき（Specter がまだ応答しないなど）は見つからなかったことにして、呼び出し側が元のエラーを返す
+  function launchedPane(sessionId: string): { id: string; tty: string } | null {
+    try {
+      const tty = w.launchedTty(sessionId);
+      if (!tty) return null;
+      const term = w.terminals().find((t) => t.tty === tty);
+      return term ? { id: term.id, tty } : null;
+    } catch { return null; }
   }
 
   // 閉じたペインの分の幅は隣が引き取るだけなので、子が残っていると幅が偏る
