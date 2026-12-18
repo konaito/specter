@@ -725,6 +725,9 @@ extension Ghostty {
             case GHOSTTY_ACTION_PROGRESS_REPORT:
                 progressReport(app, target: target, v: action.action.progress_report)
 
+            case GHOSTTY_ACTION_PROGRAM_STATUS_CHANGED:
+                programStatusChanged(app, target: target)
+
             case GHOSTTY_ACTION_CONFIG_CHANGE:
                 configChange(app, target: target, v: action.action.config_change)
 
@@ -2236,6 +2239,15 @@ extension Ghostty {
 
             default:
                 assertionFailure()
+            }
+        }
+
+        private static func programStatusChanged(_ app: ghostty_app_t, target: ghostty_target_s) {
+            guard target.tag == GHOSTTY_TARGET_SURFACE, let surface = target.target.surface else { return }
+            guard let surfaceView = self.surfaceView(from: surface) else { return }
+            DispatchQueue.main.async {
+                guard let cSurface = surfaceView.surface else { return }
+                surfaceView.agentIndicator.updateRecords(AgentProgramStatusEntry.read(from: cSurface))
             }
         }
 

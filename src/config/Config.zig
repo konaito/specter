@@ -3900,6 +3900,17 @@ else
 /// If `false`, progress bar sequences are silently ignored.
 @"progress-style": bool = true,
 
+/// If `true` (default), Specter answers the OSC 7501 (Program Status
+/// Protocol) support query, keeps the status records that programs report
+/// with it, and shows the state of coding agents such as Claude Code in the
+/// bar at the top of each split. It also reads the agent state files in
+/// `~/.local/state/specter/agent-status/`. A split without agent state
+/// keeps showing OSC 9;4 progress as before.
+///
+/// If `false`, the OSC 7501 query gets no reply, reports are ignored, and
+/// the bar shows only OSC 9;4 progress.
+@"agent-status-indicator": bool = true,
+
 /// Modifies the color used for bold text in the terminal.
 ///
 /// This can be set to a specific color, using the same format as

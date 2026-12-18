@@ -1,6 +1,6 @@
 ---
 name: verify-specter
-description: Specter（Ghostty v1.4.0 の macOS 専用 fork、bundle ID jp.fybe.specter）で独自に足した部分を、窓を開かず、動いている Specter と specter-agents に触らずに確かめる台本。specter-agents の MCP サーバー（agents-mcp）のテスト・不具合の逆パッチ・stdio での道具の呼び出し、分割の等分（SplitTree）のテストと逆パッチ、new_split_root の Zig テストを1本で走らせ、証拠を本体の checkout の artifacts/ に残す。agents-mcp や SplitTree を直した・削った・速くした後に「壊していない」を判定するときに使う。
+description: Specter（Ghostty v1.4.0 の macOS 専用 fork、bundle ID jp.fybe.specter）で独自に足した部分を、窓を開かず、動いている Specter と specter-agents に触らずに確かめる台本。specter-agents の MCP サーバー（agents-mcp）のテスト・不具合の逆パッチ・stdio での道具の呼び出し、分割の等分（SplitTree）のテストと逆パッチ、進捗バーのエージェントの状態（OSC 7501 と状態ファイル）のテストと逆パッチ、new_split_root と OSC 7501 の記録の Zig テストを1本で走らせ、証拠を本体の checkout の artifacts/ に残す。agents-mcp や SplitTree を直した・削った・速くした後に「壊していない」を判定するときに使う。
 ---
 
 # verify-specter
@@ -19,7 +19,7 @@ Specter の独自部分（`git log --author=konaito` の差分）を確かめる
 ## Launch
 
 ```bash
-.claude/skills/verify-specter/scripts/run.sh [--out DIR] [--skip mcp,revert,drive,splits,splits-revert] [--with zig]
+.claude/skills/verify-specter/scripts/run.sh [--out DIR] [--skip mcp,revert,drive,splits,splits-revert,agentstatus,agentstatus-revert] [--with zig]
 ```
 
 - `--out` を省くと `<本体の checkout>/artifacts/verify-specter/<ブランチ>-<時刻>/` に置く。
@@ -35,7 +35,10 @@ Specter の独自部分（`git log --author=konaito` の差分）を確かめる
 | mcp-drive | scripts/mcp_drive.sh | features/agents-mcp-tools.md の判定が全部 OK（`mcp-drive/checks.tsv`） |
 | splits | scripts/splits.sh | scripts/splittree/test.sh（SplitTree の XCTest 相当と property test を swiftc で回す）が 0 |
 | splits-revert | scripts/splits_revert.sh | scripts/splittree/reverts.sh が 0（逆パッチ3件それぞれで対応するテストが落ちる） |
+| agentstatus | scripts/agentstatus.sh | scripts/agentstatus/test.sh（状態ファイルの読み取り、照合、色と優先順位の Swift Testing を swiftc で回す）が 0 |
+| agentstatus-revert | scripts/agentstatus_revert.sh | scripts/agentstatus/reverts.sh が 0（逆パッチ8件それぞれで対応するテストが落ち、戻すと全部通る）。`agentstatus-revert/revert-check.tsv` が全部 yes |
 | zig-new-split-root | scripts/zig_new_split_root.sh | `--with zig` のときだけ。`zig build test -Dtest-filter=new_split_root` が 0 |
+| zig-program-status | scripts/zig_program_status.sh | `--with zig` のときだけ。OSC 7501 の記録と C の enum の Zig テストが 0 |
 
 ## Doctor
 
@@ -61,6 +64,7 @@ Specter の独自部分（`git log --author=konaito` の差分）を確かめる
 - `mcp-revert/revert-check.tsv` と `mcp-revert/<パッチ>.reverted.log|.clean.log`
 - `mcp-drive/checks.tsv` と各道具の応答（`whoami.txt` など）
 - `splits-revert/` の下に reverts.sh のログ
+- `agentstatus-revert/revert-check.tsv` と各パッチの `<名前>.reverted.log`、`clean.log`
 
 報告には、走らせたコマンド、終了コード、OUT のパスを書く。確かめた方法（単体テスト、逆パッチ、stdio での呼び出し）を書き分ける。窓とペインが要るもの（spawn_child・close_child の本物の動き、幅が実際にそろうか、ctrl+d の見た目）は、この台本では確かめていないと書く。
 
@@ -84,7 +88,14 @@ run.sh は最後に自分で呼ぶ。消すのは mcp-drive が作った `verify
 | scripts/splits.sh | `splits.sh` SplitTree のテスト |
 | scripts/splits_revert.sh | `OUT=<dir> splits_revert.sh` SplitTree の逆パッチ |
 | scripts/zig_new_split_root.sh | `zig_new_split_root.sh` Zig 側のテスト（重い） |
+| scripts/agentstatus.sh | `agentstatus.sh` エージェントの状態の Swift のテスト |
+| scripts/agentstatus_revert.sh | `OUT=<dir> agentstatus_revert.sh` エージェントの状態の逆パッチ |
+| scripts/zig_program_status.sh | `zig_program_status.sh` OSC 7501 の記録の Zig テスト（重い） |
+| scripts/agent_live.py | `uv run --with pillow --with numpy agent_live.py --pid <pid> --out <dir> [--phases osc94,osc7501,files,faults,multi,claude]` 試験用 bundle のペインに OSC と状態ファイルを入れ、撮影とログでバーを判定する（features/agent-status.md） |
+| scripts/agent_bar.py | `uv run --with pillow --with numpy agent_bar.py <label> <png>...` 撮影からバーの色と動きを出す |
+| scripts/agent_state.py | `agent_state.py write <dir> <name> <pid> <tty> <case>` 試験用の状態ファイル（契約 v1.2）を書く |
+| scripts/winlist.swift | agent_live.py が swiftc で組む。pid の窓の CGWindowID と位置を出す |
 | scripts/cleanup.sh | `cleanup.sh <OUT>` |
-| scripts/test_bundle.sh | `test_bundle.sh start [<.app>]` / `stop <pid>` / `unregister` 試験用 bundle（jp.fybe.specter.verify）を背面で起動する、止める。窓が要る手順（features/script-split-focus.md、split-equalize.md の layout-live）で使う |
+| scripts/test_bundle.sh | `test_bundle.sh start [<.app>]` / `stop <pid>` / `unregister` 試験用 bundle（jp.fybe.specter.verify）を背面で起動する、止める。窓が要る手順（features/script-split-focus.md、split-equalize.md の layout-live、agent-status.md）で使う |
 | agents-mcp/test/revert-check.sh | `revert-check.sh [ログの置き場]` 逆パッチを1件ずつ当てる。パッチの1行目 `# test: <テスト名の正規表現>` |
 | agents-mcp/test/drive.ts | `bun run test/drive.ts <証拠の置き場> [--registry <agents.json>]` |

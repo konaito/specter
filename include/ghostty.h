@@ -914,6 +914,51 @@ typedef struct {
   int8_t progress;
 } ghostty_action_progress_report_s;
 
+// termio.program_status.State
+typedef enum {
+  GHOSTTY_PROGRAM_STATUS_IDLE,
+  GHOSTTY_PROGRAM_STATUS_WORKING,
+  GHOSTTY_PROGRAM_STATUS_DONE,
+  GHOSTTY_PROGRAM_STATUS_BLOCKED,
+  GHOSTTY_PROGRAM_STATUS_ERROR,
+} ghostty_program_status_state_e;
+
+// termio.program_status.Kind
+typedef enum {
+  GHOSTTY_PROGRAM_STATUS_KIND_NONE,
+  GHOSTTY_PROGRAM_STATUS_KIND_PERMISSION,
+  GHOSTTY_PROGRAM_STATUS_KIND_QUESTION,
+  GHOSTTY_PROGRAM_STATUS_KIND_AUTH,
+} ghostty_program_status_kind_e;
+
+// apprt.embedded.ProgramStatusEntry
+//
+// One node of a surface's program status tree (OSC 7501), as visited by
+// ghostty_surface_program_status_foreach. Strings are not NUL terminated
+// and are only valid during the callback. title and msg are untrusted
+// text from the program: valid UTF-8 without control characters.
+typedef struct {
+  const char* id;
+  uintptr_t id_len;
+  const char* name;
+  uintptr_t name_len;
+  uint8_t depth;
+  bool placeholder;
+  bool chosen;
+  ghostty_program_status_state_e state;
+  ghostty_program_status_kind_e kind;
+  int8_t progress;
+  const char* app;
+  uintptr_t app_len;
+  const char* title;
+  uintptr_t title_len;
+  const char* msg;
+  uintptr_t msg_len;
+} ghostty_program_status_entry_s;
+
+typedef void (*ghostty_program_status_cb)(void*,
+                                          const ghostty_program_status_entry_s*);
+
 // apprt.action.CommandFinished.C
 typedef struct {
   // -1 if no exit code was reported, otherwise 0-255
@@ -1017,6 +1062,7 @@ typedef enum {
   GHOSTTY_ACTION_MOVE_TAB_TO_NEW_WINDOW,
   GHOSTTY_ACTION_RESIZE_WINDOW,
   GHOSTTY_ACTION_NEW_SPLIT_ROOT,
+  GHOSTTY_ACTION_PROGRAM_STATUS_CHANGED,
 } ghostty_action_tag_e;
 
 typedef union {
@@ -1242,6 +1288,10 @@ GHOSTTY_API bool ghostty_surface_read_text(ghostty_surface_t,
                                               ghostty_selection_s,
                                               ghostty_text_s*);
 GHOSTTY_API void ghostty_surface_free_text(ghostty_surface_t, ghostty_text_s*);
+GHOSTTY_API void ghostty_surface_program_status_foreach(
+    ghostty_surface_t,
+    ghostty_program_status_cb,
+    void*);
 
 #ifdef __APPLE__
 GHOSTTY_API void ghostty_surface_set_display_id(ghostty_surface_t, uint32_t);

@@ -16,6 +16,7 @@ const input = @import("../input.zig");
 const internal_os = @import("../os/main.zig");
 const renderer = @import("../renderer.zig");
 const terminal = @import("../terminal/main.zig");
+const termio = @import("../termio.zig");
 const CoreApp = @import("../App.zig");
 const CoreInspector = @import("../inspector/main.zig").Inspector;
 const CoreSurface = @import("../Surface.zig");
@@ -1978,6 +1979,71 @@ pub const CAPI = struct {
 
     export fn ghostty_surface_free_text(_: *Surface, ptr: *Text) void {
         ptr.deinit();
+    }
+
+    /// Sync with: ghostty_program_status_entry_s
+    pub const ProgramStatusEntry = extern struct {
+        id: [*]const u8,
+        id_len: usize,
+        name: [*]const u8,
+        name_len: usize,
+        depth: u8,
+        placeholder: bool,
+        chosen: bool,
+        state: termio.program_status.State,
+        kind: termio.program_status.Kind,
+        progress: i8,
+        app: ?[*]const u8,
+        app_len: usize,
+        title: ?[*]const u8,
+        title_len: usize,
+        msg: ?[*]const u8,
+        msg_len: usize,
+    };
+
+    pub const ProgramStatusCallback = *const fn (?*anyopaque, *const ProgramStatusEntry) callconv(.c) void;
+
+    /// The callback runs with the renderer state locked, so it must not call back into the surface.
+    export fn ghostty_surface_program_status_foreach(
+        surface: *Surface,
+        cb: ProgramStatusCallback,
+        ud: ?*anyopaque,
+    ) void {
+        const core_surface = &surface.core_surface;
+        core_surface.renderer_state.mutex.lockUncancelable(global.io());
+        defer core_surface.renderer_state.mutex.unlock(global.io());
+
+        const Context = struct {
+            cb: ProgramStatusCallback,
+            ud: ?*anyopaque,
+
+            fn visit(ctx: @This(), e: termio.program_status.Entry) void {
+                const entry: ProgramStatusEntry = .{
+                    .id = e.id.ptr,
+                    .id_len = e.id.len,
+                    .name = e.name.ptr,
+                    .name_len = e.name.len,
+                    .depth = e.depth,
+                    .placeholder = e.placeholder,
+                    .chosen = e.chosen,
+                    .state = e.state,
+                    .kind = e.kind,
+                    .progress = if (e.progress) |v| @intCast(v) else -1,
+                    .app = if (e.app) |v| v.ptr else null,
+                    .app_len = if (e.app) |v| v.len else 0,
+                    .title = if (e.title) |v| v.ptr else null,
+                    .title_len = if (e.title) |v| v.len else 0,
+                    .msg = if (e.msg) |v| v.ptr else null,
+                    .msg_len = if (e.msg) |v| v.len else 0,
+                };
+                ctx.cb(ctx.ud, &entry);
+            }
+        };
+
+        core_surface.io.terminal_stream.handler.program_status.forEach(
+            Context{ .cb = cb, .ud = ud },
+            Context.visit,
+        );
     }
 
     /// Tell the surface that it needs to schedule a render

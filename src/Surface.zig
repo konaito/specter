@@ -1186,6 +1186,8 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
             };
         },
 
+        .program_status_changed => self.notifyProgramStatusChanged(),
+
         .selection_scroll_tick => |active| {
             self.selection_scroll_active = active;
             try self.selectionScrollTick();
@@ -1294,9 +1296,29 @@ fn selectionScrollTick(self: *Surface) !void {
     try self.queueRender();
 }
 
+fn notifyProgramStatusChanged(self: *Surface) void {
+    _ = self.rt_app.performAction(
+        .{ .surface = self },
+        .program_status_changed,
+        {},
+    ) catch |err| {
+        log.warn("apprt failed to report program status err={}", .{err});
+    };
+}
+
+fn clearActiveProgramStatus(self: *Surface) void {
+    const changed = changed: {
+        self.renderer_state.mutex.lockUncancelable(global.io());
+        defer self.renderer_state.mutex.unlock(global.io());
+        break :changed self.io.terminal_stream.handler.program_status.clearActive(self.alloc);
+    };
+    if (changed) self.notifyProgramStatusChanged();
+}
+
 fn childExited(self: *Surface, info: apprt.surface.Message.ChildExited) void {
     // Mark our flag that we exited immediately
     self.child_exited = true;
+    self.clearActiveProgramStatus();
 
     // If our runtime was below some threshold then we assume that this
     // was an abnormal exit and we show an error message.

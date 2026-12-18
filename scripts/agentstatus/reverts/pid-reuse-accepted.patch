@@ -1,0 +1,11 @@
+# test: verifyNeedsALiveProcessStartedAtProcStartOnTheFileTTY
+--- a/macos/Sources/Features/Agent Status/AgentStatusFile.swift	2026-12-19 01:36:33
++++ b/macos/Sources/Features/Agent Status/AgentStatusFile.swift	2026-12-19 01:36:33
+@@ -154,7 +154,6 @@
+     func verify(process: AgentProcessSnapshot?, fileTTYDevice: Int32?) -> AgentStatusMatch {
+         if lifecycle == .ended { return .ended }
+         guard let process, !process.zombie else { return .processGone }
+-        guard process.startSeconds == procStart else { return .startMismatch }
+         guard let fileTTYDevice, let ttyDevice = process.ttyDevice else { return .ttyUnknown }
+         guard ttyDevice == fileTTYDevice else { return .ttyMismatch }
+         return .matched

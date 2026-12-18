@@ -1,6 +1,6 @@
 #!/bin/bash
 # verify-specter の全手順を順に走らせる。どれかが落ちても最後まで走らせ、落ちた数を終了コードにする。
-# 使い方: run.sh [--out DIR] [--skip mcp,revert,drive,splits,splits-revert] [--with zig]
+# 使い方: run.sh [--out DIR] [--skip mcp,revert,drive,splits,splits-revert,agentstatus,agentstatus-revert] [--with zig]
 source "$(dirname "$0")/lib.sh"
 S="$(cd "$(dirname "$0")" && pwd)"
 OUT=""; SKIP=""; WITH=""
@@ -23,7 +23,14 @@ skip revert        || step mcp-revert "$S/mcp_revert.sh" || failed=$((failed+1))
 skip drive         || step mcp-drive "$S/mcp_drive.sh" || failed=$((failed+1))
 skip splits        || step splits "$S/splits.sh" || failed=$((failed+1))
 skip splits-revert || step splits-revert "$S/splits_revert.sh" || failed=$((failed+1))
-case "$WITH" in *",zig,"*) step zig-new-split-root "$S/zig_new_split_root.sh" || failed=$((failed+1));; *) printf 'zig-new-split-root\tnot-run\t0\t(--with zig で走る)\n' >> "$OUT/summary.tsv";; esac
+skip agentstatus   || step agentstatus "$S/agentstatus.sh" || failed=$((failed+1))
+skip agentstatus-revert || step agentstatus-revert "$S/agentstatus_revert.sh" || failed=$((failed+1))
+case "$WITH" in
+  *",zig,"*)
+    step zig-new-split-root "$S/zig_new_split_root.sh" || failed=$((failed+1))
+    step zig-program-status "$S/zig_program_status.sh" || failed=$((failed+1));;
+  *) printf 'zig-new-split-root\tnot-run\t0\t(--with zig で走る)\nzig-program-status\tnot-run\t0\t(--with zig で走る)\n' >> "$OUT/summary.tsv";;
+esac
 echo "finished=$(date -Iseconds)" >> "$OUT/meta.txt"
 echo "failed_steps=$failed" >> "$OUT/meta.txt"
 column -t -s $'\t' "$OUT/summary.tsv" >&2

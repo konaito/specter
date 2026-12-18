@@ -1,0 +1,12 @@
+# test: anyMissingConditionKeepsGreenOff|withoutA7501RootCloseCheckOkIsNotGreen
+--- a/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:36:33
++++ b/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:36:33
+@@ -134,8 +134,6 @@
+             if root.state != .idle && root.state != .done {
+                 blockers.append(.rootNotResting(root.state))
+             }
+-        } else {
+-            blockers.append(.noRootRecord)
+         }
+ 
+         guard let file = input.file else {

@@ -1,0 +1,14 @@
+# test: anyMissingConditionKeepsGreenOff|okWithAnUnconfirmedConditionIsGrayWithReasons
+--- a/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:36:33
++++ b/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:36:33
+@@ -169,9 +169,7 @@
+         case .some(let active) where !active.isEmpty: blockers.append(.subagentsActive(active.count))
+         default: break
+         }
+-        if file.subagentsTracking != .complete {
+-            blockers.append(.subagentTracking(file.subagentsTracking))
+-        }
++
+         if file.background != .none {
+             blockers.append(.background(file.background))
+         }

@@ -32,6 +32,8 @@ extension Ghostty {
         // The progress report (if any)
         @Published var progressReport: Action.ProgressReport?
 
+        let agentIndicator = AgentIndicatorModel()
+
         // The currently active key tables. Empty if no tables are active.
         @Published var keyTables: [String] = []
 

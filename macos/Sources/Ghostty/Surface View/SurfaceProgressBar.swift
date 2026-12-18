@@ -75,7 +75,7 @@ struct SurfaceProgressBar: View {
 }
 
 /// Bouncing progress bar for indeterminate states
-private struct BouncingProgressBar: View {
+struct BouncingProgressBar: View {
     let color: Color
     @State private var position: CGFloat = 0
 
