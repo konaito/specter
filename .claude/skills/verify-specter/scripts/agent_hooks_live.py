@@ -244,13 +244,13 @@ class Run:
             pass
         return out
 
-    def wait_hook(self, sid, name, since, timeout=90, pred=lambda r: True):
+    def wait_hook(self, sid, name, since, timeout=90, pred=lambda r: True, interval=0.2):
         end = now() + timeout
         while now() < end:
             for row in self.hooks(sid, since, name):
                 if pred(row):
                     return row
-            time.sleep(0.2)
+            time.sleep(interval)
         return None
 
     def wait_state(self, sid, pred, timeout=90):
@@ -493,12 +493,14 @@ def scene_queued_noups(run):
                              "the Bash command 'sleep 8' and then reply done. After launching it, reply launched immediately and do not wait for it.")
     ups0 = run.wait_hook(sid, "UserPromptSubmit", t0 - 0.5, 30)
     launch = (ups0 or {}).get("payload", {}).get("prompt_id")
-    sstop = run.wait_hook(sid, "SubagentStop", t0, 120)
-    notif = run.wait_hook(sid, "UserPromptSubmit", (sstop or {}).get("ts", t0), 30,
-                          lambda r: r.get("prompt_tag") == "<task-notification>") if sstop else None
-    nid = (notif or {}).get("payload", {}).get("prompt_id")
+    run.wait_hook(sid, "Stop", t0, 60, lambda r: (r.get("payload") or {}).get("prompt_id") == launch)
+    time.sleep(1)
+    run.live.type_text(pane, "Run the Bash command 'sleep 6' and then reply done.", enter=False)
+    notif = run.wait_hook(sid, "UserPromptSubmit", t0, 120, lambda r: r.get("prompt_tag") == "<task-notification>", interval=0.05)
+    run.live.key(pane, "enter")
     t4 = now()
-    run.live.type_text(pane, "Run the Bash command 'sleep 6' and then reply done.")
+    sstop = run.hooks(sid, t0, "SubagentStop")
+    nid = (notif or {}).get("payload", {}).get("prompt_id")
     stop_d = run.wait_hook(sid, "Stop", t4, 120, lambda r: (r.get("payload") or {}).get("prompt_id") not in (None, launch, nid))
     t_res = run.live.wait_phase(tty, "(?:closeOK|closeNG)", stop_d["ts"], 300) if stop_d else None
     time.sleep(1)
@@ -832,6 +834,14 @@ def scene_restart(run, args, out):
     return new_pid
 
 
+def crop_shots(out, keep=120):
+    from PIL import Image
+    for path in glob.glob(os.path.join(out, "**", "shots", "*.png"), recursive=True):
+        im = Image.open(path)
+        if im.size[1] > keep:
+            im.crop((0, 0, im.size[0], keep)).save(path)
+
+
 def write_timeline(run):
     rows = []
     sids = {s["sid"]: n for n, s in list(run.sessions.items()) + [(e["name"], e) for e in run.ended]}
@@ -1027,6 +1037,7 @@ def main():
         finally:
             cleanup(run, hook_log_existed)
             agent_live.keep_status_lines_only(out)
+            crop_shots(out)
         if live.failed:
             run.failed += live.failed
             run.results.write(f"front\t-\tFAIL\t試験用 app が前面に出ない\tfront.tsv に YES が {live.failed} 件\t\t\n")

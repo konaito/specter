@@ -62,6 +62,7 @@ uv run --with pillow --with numpy .claude/skills/verify-specter/scripts/agent_ho
 
 - セッションは4つに分ける。A（ペイン 0、git の外、close-check の hook あり）で main、race、queued、queued-noups、compact。B（ペイン 1、close-check の hook なし）で bg、par、bgbash、attn。C（ペイン 2、git init した一時ディレクトリ、close-check あり）で red。D（ペイン 2、C を閉じた後、`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`、close-check なし）で fg
 - close-check の判定は本物の claude（`--claude` の版、sonnet）が出す。runner が起こす claude は `cc-claude` の wrapper を通り、`cc-calls.log` に1回ずつ残る。`--real-max` を超えると claude を呼ばずに終了コード 3 で抜け、判定は error になる。Stop のたびに1回走るので、場面を絞って流すときは前の回の分を引いた値を渡す
+- 撮影は判定の後に上端の 120 ピクセルだけに切る。ペインに依頼文と応答が写るため
 - 判定: `scenes.tsv` の各行が PASS。`timeline.tsv` に、バーの phase、`agent root`（7501 の根が変わった時刻と activeSince）、hook の発火、状態ファイル、close-check の起動を時刻順に並べる。古さの判定は、`agent root ... activeSince=` と状態ファイルの `main.updatedAt` を比べて追える
 - restart は試験用 app を `test_bundle.sh stop` で止めて `start` で開き直す。新しい pid が最後の行に出るので、その pid で止める
 - 会話の本文は残さない。hooks.jsonl は obs.py の記録で、文字列は決まったキーの値だけが残る。close-check の context.txt と .md は写さない。claude の debug ログは `programStatus=` の行だけにする
@@ -69,7 +70,7 @@ uv run --with pillow --with numpy .claude/skills/verify-specter/scripts/agent_ho
 ## Gotchas（hook との通し）
 
 - 2.1.352 の Agent ツールは既定で背面に起動する。前面を指示しても haiku は run_in_background を付けない。前面のサブエージェント（§9-8）は `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` を付けたセッションでしか作れない（claude-config の artifacts/issue8/sub-findings.md の sub-fgnobg と同じ）
-- 応答中に打った依頼は、実行中の Bash を背面に回して（tool_response の `backgroundedToDeliver…`）同じ turn に取り込まれることが多い。このとき Stop の background_tasks に shell が running で入り、紫が出るのは正しい。UPS の無い turn（契約 v1.2 の D）は queued-noups の形（背面のサブエージェントの通知の turn の最中に打つ）で起きやすいが、毎回とは限らない
+- 応答中に打った依頼は、実行中の Bash を背面に回して（tool_response の `backgroundedToDeliver…`）同じ turn に取り込まれることが多い。このとき Stop の background_tasks に shell が running で入り、紫が出るのは正しい。UPS の無い turn（契約 v1.2 の D）は queued-noups の形で起きる。通知の turn は haiku で約 0.75 秒しかなく、文を打ってから Enter を送ると間に合わない（2026-12-19 に1回外した）。queued-noups は、背面のサブエージェントが動いている間に文だけを入れておき、通知の UserPromptSubmit を 0.05 秒おきに見て、来たら Enter だけを送る（直した後の1回で D の経路を踏んだ）
 - git の一時ディレクトリは /private/tmp の信頼を引き継がず、フォルダの信頼の確認が出る。この間は SessionStart の hook も走らない。設定が hook と許可を持つので、選ばれているのは「No, exit」で、Enter だけでは claude が終わる（2026-12-19、tmux で画面を見て確かめた）。launch は8秒たっても状態ファイルができなければ、下矢印（`arrowDown`）と Enter を1回ずつ送る（scenes.tsv の `trust_enter=True`）。そのアカウントの .claude.json に一時ディレクトリの信頼が残る
 - 人が打った依頼では、Specter が 7501 の working を受けた時刻（`agent root ... activeSince=`）の 0.034〜0.070 秒後に UserPromptSubmit の hook が発火した（2026-12-19 の通しで18回）。hook の発火時刻が main.updatedAt に入るので、依頼の直後から状態ファイルは古くない側になり、青は mainRunning になる。task-notification の turn では根が working のまま変わらないので、activeSince は前の turn のまま
 - 背面の処理が動いている間、7501 の根は working のままで、done になるのは背面も終わった最後の turn の Stop の後だった
