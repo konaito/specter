@@ -6,8 +6,9 @@
 
 - 不具合7件の property test（931f7e5 が2件、41f94ee、f5b91d7、3dff95e、f178c55、f28de85）と、名前の重なり（c6622d7）の例のテスト（src/root-name.test.ts）
 - 親の交代（src/adopt.test.ts）。ペインの claude が終わった後、同じペインで開いた別の sessionId のセッションが、前のセッションの子を引き継ぐ。前のセッションが生きていれば fork として扱い、引き継がない。古い版（733bf61a4）の core.ts を git から取り出して、同じレジストリを読み書きさせる互換のテストも入る
-- 逆パッチ12件（agents-mcp/test/reverts/*.patch）で、それぞれのテストが落ちること。引き継ぎの3件（adopt、adopt-fastpath、adopt-refused）と、子孫のペインの範囲ごと割る配置の1件（subtree-span）を含む
+- 逆パッチ15件（agents-mcp/test/reverts/*.patch）で、それぞれのテストが落ちること。引き継ぎの3件（adopt、adopt-fastpath、adopt-refused）、子孫のペインの範囲ごと割る配置の1件（subtree-span）、spawn_child の速さの3件（7-spawn-terms、7-split-guard、7-closed-kids）を含む
 - ツリーの不変条件（I1〜I12）の乱数・網羅の検査。I1〜I5 の乱数の列には fork と親の交代（開き直しと resume）も入る
+- spawn_child の速さ（agents-mcp/src/spawn-speed.test.ts、konaito/specter#7）。子孫のペインもセッションの無い子もいなければ、split の前にペインの一覧（osascript）を取らない。Specter が起動しているかは、split の osascript の頭（tell の外）で確かめる。split の文そのものは golden.test.ts の文面のまま。close_child した子（closedAt があってセッションが無い）は、ペインの有無を聞かずに数えない
 - 深さの上限（agents-mcp/src/depth.test.ts）。既定は2で、孫（深さ2）の spawn_child は断られる。whoami は「深さ: n / 上限 2」と出す
 - I4〜I9 は 2026-12-05 に直し、反例を再現するテストを test に戻した。直し方は docs/03-agents-mcp.md の「ツリーの不変条件を守るための決まり」にある
 - 成り立たない不変条件（I11 の旧版、41f94eea0 の読み方）の反例。test.failing で残してある
@@ -23,7 +24,7 @@ Preconditions:
 - agents-mcp/src に未コミットの変更が無い。
 
 - **テスト。** `scripts/agents_mcp.sh`。最後の行が `bun test exit=0  typecheck exit=0`。
-- **逆パッチ。** `OUT=<dir> scripts/mcp_revert.sh`。`<dir>/mcp-revert/revert-check.tsv` の reverted_fails と clean_passes が全部 yes、最後の行が `patches=11`。
+- **逆パッチ。** `OUT=<dir> scripts/mcp_revert.sh`。`<dir>/mcp-revert/revert-check.tsv` の reverted_fails と clean_passes が全部 yes、最後の行が `patches=15`。
 
 ## Gotchas
 

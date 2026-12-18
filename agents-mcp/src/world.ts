@@ -105,6 +105,15 @@ export function splitWith(p: Parameters<World["split"]>[0], run: (script: string
   return { id, tty, equalized: eq === "true", narrowed };
 }
 
+// tell application は起動していない Specter を立ち上げてしまうので、tell の外で先に確かめる
+export function splitIfRunning(p: Parameters<World["split"]>[0], run: (script: string) => string, bundleId = BUNDLE_ID): ReturnType<World["split"]> {
+  return splitWith(p, (script) => {
+    const out = run(`if not (application id "${bundleId}" is running) then return "NOT_RUNNING"\n${script}`);
+    if (out === "NOT_RUNNING") throw new NotInSpecter("Specter が起動していない");
+    return out;
+  }, bundleId);
+}
+
 // 文のコンパイルで落ちた（何も実行されていない）。文言は osascript と osacompile、言語で変わるので、番号で見る。
 // -2740 は errOSASyntaxError、-2741 は errOSASyntaxTypeError。-2753（未定義の変数）などの実行時のエラーは含めない。
 // 例: "68:77: syntax error: …が見つかりました。 (-2741)"、"…:11: error: Expected end of line, etc. but found identifier. (-2741)"
@@ -136,7 +145,7 @@ function specterTerminals(): Term[] {
   throw new Error("Specter のペインの一覧が3回とも食い違った（id・tty・名前の数が合わない）");
 }
 
-export function realWorld(env: Record<string, string | undefined> = process.env): World {
+export function realWorld(env: Record<string, string | undefined> = process.env, run: (script: string) => string = osa): World {
   return {
     stateDir: env.SPECTER_AGENTS_STATE_DIR ?? join(homedir(), ".specter"),
     maxDepth: Number(env.SPECTER_AGENTS_MAX_DEPTH ?? DEFAULT_MAX_DEPTH),
@@ -155,7 +164,7 @@ export function realWorld(env: Record<string, string | undefined> = process.env)
     terminals: specterTerminals,
     findPane: (own, terms) => findPane(own.host, own.pid, terms),
     permissionMode: (own) => own.host === "grok" ? grokPermissionModeOf(own.pid) : claudePermissionMode(own.pid),
-    split: (p) => splitWith(p, osa),
+    split: (p) => splitIfRunning(p, run),
     equalize: (id) => osa(equalizeScript(id)) === "true",
     closeTerminal: (id) => { osa(closeScript(id)); },
     focus: (id) => { osa(focusScript(id)); },

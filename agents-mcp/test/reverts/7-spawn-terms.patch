@@ -1,0 +1,11 @@
+# test: spawn の速さ:
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -488,6 +488,7 @@
+   }
+ 
+   function spawnChild(self: Self, a: SpawnArgs) {
++    self.terms();
+     const sessions = liveSessions(self);
+     const reg0 = store.load();
+     const me = reg0.agents[self.rec.sessionId];
