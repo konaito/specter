@@ -96,6 +96,6 @@ run.sh は最後に自分で呼ぶ。消すのは mcp-drive が作った `verify
 | scripts/agent_state.py | `agent_state.py write <dir> <name> <pid> <tty> <case>` 試験用の状態ファイル（契約 v1.2）を書く |
 | scripts/winlist.swift | agent_live.py が swiftc で組む。pid の窓の CGWindowID と位置を出す |
 | scripts/cleanup.sh | `cleanup.sh <OUT>` |
-| scripts/test_bundle.sh | `test_bundle.sh start [<.app>]` / `stop <pid>` / `unregister` 試験用 bundle（jp.fybe.specter.verify）を背面で起動する、止める。窓が要る手順（features/script-split-focus.md、split-equalize.md の layout-live、agent-status.md）で使う |
+| scripts/test_bundle.sh | `test_bundle.sh start [<.app>]` / `stop <pid>` / `unregister` 試験用 bundle（jp.fybe.specter.verify）を背面で起動する、止める。窓が要る手順（features/script-split-focus.md、split-equalize.md の layout-live、agent-status.md）で使う。署名は `build-specter.sh --check-sign` の identity。start は起動から8秒、0.2秒おきに前面を見て、変わったら終了コード 3 |
 | agents-mcp/test/revert-check.sh | `revert-check.sh [ログの置き場]` 逆パッチを1件ずつ当てる。パッチの1行目 `# test: <テスト名の正規表現>` |
 | agents-mcp/test/drive.ts | `bun run test/drive.ts <証拠の置き場> [--registry <agents.json>]` |
