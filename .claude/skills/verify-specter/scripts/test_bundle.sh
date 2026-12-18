@@ -1,8 +1,12 @@
 #!/bin/bash
 # 試験用の Specter を背面で起動する、止める。本人の Specter（jp.fybe.specter）には触らない。
 #
-#   test_bundle.sh start [<ビルドした .app>]   写して bundle ID を jp.fybe.specter.verify に変え、build-specter.sh と同じ identity で署名し、
+#   test_bundle.sh start [<ビルドした .app>] [-- <設定の引数>...]
+#                                              写して bundle ID を jp.fybe.specter.verify に変え、build-specter.sh と同じ identity で署名し、
 #                                              open -g -n で起動する。最後の行に pid を出す。.app を省くと worktree の macos/build/ReleaseLocal/Ghostty.app。
+#                                              `--` の後ろは `open --args` で渡す（例: -- --agent-status-indicator=false）。
+#                                              App Support の設定の置き場はビルド時の bundle ID で決まり、本人の Specter と同じファイルを読むので、
+#                                              試験だけの設定はファイルに書かずにこの引数で渡す。
 #                                              起動から WATCH_SECONDS 秒（既定 8）、0.2 秒おきに前面のアプリを見る。変わったら終了コード 3（pid は出す）。
 #   test_bundle.sh stop <pid>                  pid を指定して止め、/tmp の複製を消す。
 #   test_bundle.sh unregister                  worktree の macos/build と /tmp の複製の .app を LaunchServices から外す。
@@ -23,7 +27,11 @@ DIR=/tmp/specter-verify-test-bundle
 
 case "${1:-}" in
   start)
-    SRC="${2:-$WT/macos/build/ReleaseLocal/Ghostty.app}"
+    shift
+    SRC="$WT/macos/build/ReleaseLocal/Ghostty.app"
+    if [ $# -gt 0 ] && [ "$1" != "--" ]; then SRC="$1"; shift; fi
+    [ "${1:-}" = "--" ] && shift
+    APP_ARGS=("$@")
     [ -d "$SRC" ] || { echo "ビルドした .app が無い: $SRC" >&2; exit 1; }
     if pgrep -f "$DIR/Specter.app/Contents/MacOS/ghostty" >/dev/null; then
       echo "試験用 app がもう動いている（pid $(pgrep -f "$DIR/Specter.app/Contents/MacOS/ghostty")）。stop してから start する" >&2
@@ -49,7 +57,12 @@ case "${1:-}" in
     asn() { lsappinfo front | grep -oE 'ASN:0x[0-9a-f]+-0x[0-9a-f]+'; }
     F0=$(asn)
     T0=$(perl -MTime::HiRes=time -e 'printf "%.1f", time')
-    open -g -n "$APP"
+    if [ ${#APP_ARGS[@]} -gt 0 ]; then
+      echo "args: ${APP_ARGS[*]}" >&2
+      open -g -n "$APP" --args "${APP_ARGS[@]}"
+    else
+      open -g -n "$APP"
+    fi
     CHANGES=""
     LAST="$F0"
     PID=""
@@ -94,7 +107,7 @@ case "${1:-}" in
       done
     ;;
   *)
-    echo "使い方: $0 start [<.app>] | stop <pid> | unregister" >&2
+    echo "使い方: $0 start [<.app>] [-- <設定の引数>...] | stop <pid> | unregister" >&2
     exit 2
     ;;
 esac

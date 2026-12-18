@@ -2,6 +2,11 @@
 """試験用 Specter（jp.fybe.specter.verify）のペインの上端のバーを、撮影とログで確かめる。
 
   uv run --with pillow --with numpy agent_live.py --pid <試験用 app の pid> --out <証拠の置き場> [--phases osc94,osc7501,files,faults,multi]
+      [--claude <claude の実行ファイル>]
+
+disabled は、`test_bundle.sh start -- --agent-status-indicator=false` で起動した試験用 app で流す。7501 と照合される状態ファイルを
+入れても、バーが OSC 9;4 のままで、`agent indicator`・`program status state=`・状態ファイルの照合のログが出ないこと、本物の claude の
+起動時の問い合わせに答えないこと（debug ログの programStatus が yes でない）を見る。osc7501、files、faults はこの設定では作りの上で落ちる。
 
 最初の窓の選ばれたタブのペインに、tty へ直接 OSC 9;4 と OSC 7501 を書き、~/.local/state/specter/agent-status/ に
 verify-specter-*.json の状態ファイルを書く。各場面で窓を3枚撮り、agent_bar.py でペインごとのバーの色と動きを見て、
@@ -15,6 +20,7 @@ import argparse
 import datetime
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -428,6 +434,9 @@ def run(live, phases):
         fault("fault-schema-0", "fault-schema", "none")
         fault("fault-subagent-tracking", "fault-subagents", "gray/steady")
 
+    if "disabled" in phases:
+        run_disabled(live, panes)
+
     if "claude" in phases:
         run_claude(live, panes)
 
@@ -472,6 +481,67 @@ def run(live, phases):
         live.reset(panes)
 
     live.write_latency()
+
+
+def run_disabled(live, panes):
+    A, B = panes[0], panes[1]
+    live.osc94(A["tty"], "2;60")
+    live.osc7501(A["tty"], state="working", app="claude-code")
+    live.check("off-7501-working-over-94", panes, {0: "red/partial"})
+    live.osc7501(A["tty"], state="blocked", kind="permission", app="claude-code")
+    live.check("off-7501-blocked-over-94", panes, {0: "red/partial"})
+    live.reset(panes)
+    for p, name, case in ((A, "a", "green"), (B, "b", "purple")):
+        live.osc7501(p["tty"], state="working", app="claude-code")
+        time.sleep(0.1)
+        if case == "green":
+            live.osc7501(p["tty"], state="done", app="claude-code")
+        time.sleep(0.1)
+        live.state(name, live.shell_pid(p["tty"]), p["tty"], case)
+    time.sleep(2.5)
+    live.check("off-matched-files-and-7501", panes, {})
+    live.osc94(A["tty"], "1;40")
+    live.check("off-94-beside-matched-file", panes, {0: "blue/partial"})
+    live.reset(panes)
+
+    work = f"/private/tmp/specter-off-{os.getpid()}"
+    os.makedirs(work, exist_ok=True)
+    os.makedirs(os.path.join(live.out, "claude-dbg"), exist_ok=True)
+    debug = os.path.join(live.out, "claude-dbg", "debug-off.log")
+    env = f"CLAUDE_CONFIG_DIR={os.environ['CLAUDE_CONFIG_DIR']} " if os.environ.get("CLAUDE_CONFIG_DIR") else ""
+    live.type_text(A, f"cd {work} && env {env}{live.claude} --debug-file {debug} --setting-sources project,local "
+                      f"--strict-mcp-config --model haiku")
+    probe = None
+    for _ in range(40):
+        text = open(debug, errors="replace").read() if os.path.exists(debug) else ""
+        probe = next((line for line in text.splitlines() if "programStatus=" in line), None)
+        if probe:
+            break
+        time.sleep(0.5)
+    probe_value = re.search(r"programStatus=\S+", probe).group(0) if probe else "(20 秒で programStatus の行が無い)"
+    ok = "programStatus=yes" not in probe_value
+    if not ok:
+        live.failed += 1
+    live.checks.write(f"off-claude-probe\t0\tprogramStatus が yes でない\t{probe_value}\t{'OK' if ok else 'NG'}\n")
+    live.log(f"off-claude-probe {probe_value} {'OK' if ok else 'NG'}")
+    live.check("off-claude-idle", panes, {})
+    live.key(A, "escape")
+    time.sleep(0.5)
+    live.type_text(A, "/exit")
+    time.sleep(3)
+    shutil.rmtree(work, ignore_errors=True)
+
+    tty_marks = [f"tty={p['tty']} " for p in panes]
+    hits = [line for line in open(live.log_path, errors="replace")
+            if "program status state=" in line or "agent status file name=" + PREFIX in line
+            or ("agent indicator" in line and any(m in line for m in tty_marks))]
+    with open(os.path.join(live.out, "off-agent-lines.txt"), "w") as f:
+        f.writelines(hits)
+    ok = not hits
+    if not ok:
+        live.failed += 1
+    live.checks.write(f"off-log-agent-lines\t-\t0 行\t{len(hits)} 行\t{'OK' if ok else 'NG'}\n")
+    live.checks.flush()
 
 
 def run_claude(live, panes):
@@ -657,9 +727,11 @@ def main():
     ap.add_argument("--pid", type=int, required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--phases", default="osc94,osc7501,files,faults,multi")
+    ap.add_argument("--claude", default=os.path.expanduser("~/.local/bin/claude"))
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     live = Live(a.pid, a.out)
+    live.claude = a.claude
     front0 = asn(sh("lsappinfo", "front"))
     live.start_log()
     try:
