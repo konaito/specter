@@ -23,6 +23,7 @@ struct AgentIndicatorTests {
         f.backgroundCount = 0
         f.closeCheck = .ok
         f.closeCheckTurnId = turn
+        f.closeCheckUpdatedAt = 1_797_600_230
         f.attention = .notRequired
         f.main = .idle
         f.mainTurnId = turn
@@ -40,7 +41,7 @@ struct AgentIndicatorTests {
     }
 
     static func green() -> AgentIndicatorInput {
-        AgentIndicatorInput(records: [root(.done)], rootActiveSince: 1_797_600_100, file: file())
+        AgentIndicatorInput(records: [root(.done)], rootActiveSince: 1_797_600_100, rootRestingSince: 1_797_600_201, file: file())
     }
 
     @Test func greenWhenEveryConditionHolds() {
@@ -77,6 +78,10 @@ struct AgentIndicatorTests {
         ("close-check unknown", { $0.file?.closeCheck = .unknown }),
         ("close-check for another turn", { $0.file?.closeCheckTurnId = "prompt-1" }),
         ("close-check without a turn", { $0.file?.closeCheckTurnId = nil }),
+        ("close-check written before the root rested", { $0.rootRestingSince = 1_797_600_240 }),
+        ("close-check written at the moment the root rested", { $0.rootRestingSince = 1_797_600_230 }),
+        ("close-check updatedAt missing", { $0.file?.closeCheckUpdatedAt = nil }),
+        ("root rest never seen", { $0.rootRestingSince = nil }),
         ("no turnId", { $0.file?.turnId = nil }),
         ("a subagent is active", { $0.file?.subagentsActive = ["agent-1"] }),
         ("subagent list missing", { $0.file?.subagentsActive = nil }),
@@ -335,6 +340,64 @@ struct AgentIndicatorTests {
         #expect(next(.done, .done, 30, 50) == 30)
         #expect(next(.done, nil, 30, 60) == nil)
         #expect(next(nil, .working, nil, 70) == 70)
+    }
+
+    @Test func rootRestingSinceMovesOnlyOnTransitionsOutOfWorkOrWaiting() {
+        let next = AgentIndicatorRules.nextRootRestingSince
+        #expect(next(nil, .idle, nil, 10) == nil)
+        #expect(next(nil, .done, nil, 10) == nil)
+        #expect(next(.idle, .working, nil, 10) == nil)
+        #expect(next(.working, .done, nil, 20) == 20)
+        #expect(next(.done, .done, 20, 30) == 20)
+        #expect(next(.done, .idle, 20, 30) == 20)
+        #expect(next(.working, .blocked, 20, 40) == 20)
+        #expect(next(.blocked, .idle, 20, 50) == 50)
+        #expect(next(.working, .error, 50, 60) == 50)
+        #expect(next(.done, nil, 50, 70) == nil)
+        #expect(next(nil, .working, nil, 80) == nil)
+    }
+
+    static func dPathFile(turn: String, mainUpdatedAt: Double, closeCheckUpdatedAt: Double) -> AgentStatusFile {
+        file {
+            $0.turnId = turn
+            $0.closeCheckTurnId = turn
+            $0.mainTurnId = turn
+            $0.mainUpdatedAt = mainUpdatedAt
+            $0.closeCheckUpdatedAt = closeCheckUpdatedAt
+            $0.updatedAt = closeCheckUpdatedAt
+        }
+    }
+
+    @Test func okOfTheTurnBeforeAQueuedTurnWithoutUserPromptSubmitIsNotGreen() {
+        var input = AgentIndicatorInput()
+        input.update(records: [Self.root(.working)], now: 1_797_628_739.319)
+        input.file = Self.dPathFile(turn: "1d6e6612", mainUpdatedAt: 1_797_628_751.894, closeCheckUpdatedAt: 1_797_628_755.069)
+        #expect(AgentIndicatorRules.decide(input)?.phase == .runningUnknown)
+
+        input.update(records: [Self.root(.done)], now: 1_797_628_759.778)
+        let indicator = AgentIndicatorRules.decide(input)
+        #expect(indicator?.phase != .closeOK)
+        #expect(indicator?.reasons == [CloseBlocker.closeCheckBeforeRootRest.text])
+
+        input.file = Self.dPathFile(turn: "d8f46c3f", mainUpdatedAt: 1_797_628_759.746, closeCheckUpdatedAt: 1_797_628_763.0)
+        #expect(AgentIndicatorRules.decide(input)?.phase == .closeOK)
+    }
+
+    @Test func greenDoesNotComeBackAfterCompactUntilTheNextCheck() {
+        var input = Self.green()
+        #expect(AgentIndicatorRules.decide(input)?.phase == .closeOK)
+
+        input.update(records: [Self.root(.working)], now: 1_797_600_300)
+        input.file?.main = .running
+        input.file?.mainUpdatedAt = 1_797_600_300.05
+        #expect(AgentIndicatorRules.decide(input)?.phase == .mainRunning)
+
+        input.file?.main = .idle
+        input.file?.mainUpdatedAt = 1_797_600_340
+        input.update(records: [Self.root(.done)], now: 1_797_600_341)
+        let indicator = AgentIndicatorRules.decide(input)
+        #expect(indicator?.phase == .unknown)
+        #expect(indicator?.reasons == [CloseBlocker.closeCheckBeforeRootRest.text])
     }
 
     @Test func unansweredPromptAfterAMissedUserPromptSubmitIsNotGreen() {

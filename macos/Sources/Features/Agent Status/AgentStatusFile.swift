@@ -53,6 +53,7 @@ struct AgentStatusFile: Equatable {
     var closeCheck: CloseCheck = .unknown
     var closeCheckTurnId: String?
     var closeCheckShort: String?
+    var closeCheckUpdatedAt: Double?
     var attention: Attention = .unknown
     var attentionReason: String?
     var main: Main = .unknown
@@ -99,6 +100,7 @@ struct AgentStatusFile: Equatable {
             file.closeCheck = cc.enumValue("state") ?? .unknown
             file.closeCheckTurnId = cc.string("turnId").flatMap { $0.isEmpty ? nil : $0 }
             file.closeCheckShort = cc.string("short").flatMap { $0.isEmpty ? nil : $0 }
+            file.closeCheckUpdatedAt = cc.double("updatedAt")
         }
         if let at = r.object("attention") {
             file.attention = at.enumValue("state") ?? .unknown

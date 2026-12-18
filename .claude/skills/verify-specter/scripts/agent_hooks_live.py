@@ -601,8 +601,10 @@ def scene_compact(run):
     green_during = [p for p in run.phases(tty, (pre or {}).get("ts", t5), during_end) if p == "closeOK"]
     bad = run.blocked_between(tty, t5, now(), {"backgroundOnly", "attention", "closeNG"})
     ok = bool(pre and post and t_blue and not green_during and not bad)
+    after_post = run.phases(tty, during_end)
     run.record("compact", "15", ok, "圧縮の間は青で、緑・紫・黄・赤を出さない",
-               ">".join(seq) + f" ; before_last={before[-1] if before else '-'} ; after={run.phases(tty, during_end)[-1:] or ['(変化なし)']}",
+               ">".join(seq) + f" ; before_last={before[-1] if before else '-'} ; after={after_post[-1:] or ['(変化なし)']} ; "
+               f"after_PostCompact={'>'.join(after_post) or '-'} ; closeOK_after_PostCompact={after_post.count('closeOK')}",
                f"送信→青 {t_blue - t5:.3f}s" if t_blue else "-", " ".join(shots))
 
 

@@ -50,18 +50,17 @@ final class AgentIndicatorModel: ObservableObject {
 
     func updateRecords(_ records: [AgentProgramStatusEntry], now: Date = Date()) {
         let previous = input.root?.state
-        input.records = records
+        input.update(records: records, now: now.timeIntervalSince1970)
         _ = refreshFile()
-        input.rootActiveSince = AgentIndicatorRules.nextRootActiveSince(
-            previous: previous,
-            current: input.root?.state,
-            previousSince: input.rootActiveSince,
-            now: now.timeIntervalSince1970)
         if input.root?.state != previous {
             AgentStatusMonitor.logger.debug(
-                "agent root tty=\(self.tty ?? "-", privacy: .public) root=\(self.input.root?.state.rawValue ?? "none", privacy: .public) activeSince=\(self.input.rootActiveSince.map { String(format: "%.3f", $0) } ?? "-", privacy: .public)")
+                "agent root tty=\(self.tty ?? "-", privacy: .public) root=\(self.input.root?.state.rawValue ?? "none", privacy: .public) activeSince=\(Self.stamp(self.input.rootActiveSince), privacy: .public) restingSince=\(Self.stamp(self.input.rootRestingSince), privacy: .public)")
         }
         recompute()
+    }
+
+    private static func stamp(_ time: Double?) -> String {
+        time.map { String(format: "%.3f", $0) } ?? "-"
     }
 
     private func recompute() {

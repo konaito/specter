@@ -1,0 +1,12 @@
+# test: okOfTheTurnBeforeAQueuedTurnWithoutUserPromptSubmitIsNotGreen|greenDoesNotComeBackAfterCompactUntilTheNextCheck|anyMissingConditionKeepsGreenOff
+--- a/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 06:38:25
++++ b/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 06:38:25
+@@ -179,8 +179,6 @@
+                 blockers.append(.closeCheckNotOK(file.closeCheck))
+             } else if file.closeCheckTurnId != turnId {
+                 blockers.append(.closeCheckForOtherTurn)
+-            } else if !closeCheckFollowsRootRest(file, rootRestingSince: input.rootRestingSince) {
+-                blockers.append(.closeCheckBeforeRootRest)
+             }
+             if file.main != .idle {
+                 blockers.append(.mainNotIdle(file.main))

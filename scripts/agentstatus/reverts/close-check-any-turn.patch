@@ -1,12 +1,12 @@
 # test: anyMissingConditionKeepsGreenOff|closeCheckOfAnotherTurnIsIgnored
---- a/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:36:33
-+++ b/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:36:33
-@@ -152,8 +152,6 @@
+--- a/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 06:38:42
++++ b/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 06:38:42
+@@ -177,8 +177,6 @@
          if let turnId = file.turnId {
              if file.closeCheck != .ok {
                  blockers.append(.closeCheckNotOK(file.closeCheck))
 -            } else if file.closeCheckTurnId != turnId {
 -                blockers.append(.closeCheckForOtherTurn)
+             } else if !closeCheckFollowsRootRest(file, rootRestingSince: input.rootRestingSince) {
+                 blockers.append(.closeCheckBeforeRootRest)
              }
-             if file.main != .idle {
-                 blockers.append(.mainNotIdle(file.main))

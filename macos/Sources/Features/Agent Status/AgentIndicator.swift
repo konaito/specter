@@ -47,6 +47,8 @@ struct AgentIndicatorInput: Equatable {
 
     var rootActiveSince: Double?
 
+    var rootRestingSince: Double?
+
     var file: AgentStatusFile?
 
     var root: AgentProgramStatusEntry? {
@@ -55,6 +57,16 @@ struct AgentIndicatorInput: Equatable {
 
     var childRecords: [AgentProgramStatusEntry] {
         records.filter { $0.depth > 0 && !$0.placeholder }
+    }
+
+    mutating func update(records: [AgentProgramStatusEntry], now: Double) {
+        let previous = root?.state
+        self.records = records
+        let current = root?.state
+        rootActiveSince = AgentIndicatorRules.nextRootActiveSince(
+            previous: previous, current: current, previousSince: rootActiveSince, now: now)
+        rootRestingSince = AgentIndicatorRules.nextRootRestingSince(
+            previous: previous, current: current, previousSince: rootRestingSince, now: now)
     }
 }
 
@@ -65,6 +77,7 @@ enum CloseBlocker: Equatable {
     case staleStateFile
     case closeCheckNotOK(AgentStatusFile.CloseCheck)
     case closeCheckForOtherTurn
+    case closeCheckBeforeRootRest
     case noTurn
     case subagentsActive(Int)
     case subagentsUnknown
@@ -85,6 +98,7 @@ enum CloseBlocker: Equatable {
         case .staleStateFile: return "状態ファイルが古い"
         case .closeCheckNotOK(let s): return "close-check が \(s.rawValue)"
         case .closeCheckForOtherTurn: return "close-check が前の依頼のもの"
+        case .closeCheckBeforeRootRest: return "close-check の結果が、7501 の根が休みに移るより前のもの"
         case .noTurn: return "turnId が無い"
         case .subagentsActive(let n): return "サブエージェントが \(n) 体動いている"
         case .subagentsUnknown: return "サブエージェントの一覧が無い"
@@ -109,6 +123,11 @@ enum AgentIndicatorRules {
         return mainUpdatedAt > rootActiveSince
     }
 
+    static func closeCheckFollowsRootRest(_ file: AgentStatusFile, rootRestingSince: Double?) -> Bool {
+        guard let closeCheckUpdatedAt = file.closeCheckUpdatedAt, let rootRestingSince else { return false }
+        return closeCheckUpdatedAt > rootRestingSince
+    }
+
     static func nextRootActiveSince(
         previous: AgentProgramStatusEntry.State?,
         current: AgentProgramStatusEntry.State?,
@@ -119,6 +138,18 @@ enum AgentIndicatorRules {
         let active = current == .working || current == .blocked
         if active && current != previous { return now }
         return previousSince
+    }
+
+    static func nextRootRestingSince(
+        previous: AgentProgramStatusEntry.State?,
+        current: AgentProgramStatusEntry.State?,
+        previousSince: Double?,
+        now: Double
+    ) -> Double? {
+        guard let current else { return nil }
+        let resting = current == .idle || current == .done
+        let wasActive = previous == .working || previous == .blocked
+        return resting && wasActive ? now : previousSince
     }
 
     static func closeBlockers(_ input: AgentIndicatorInput) -> [CloseBlocker] {
@@ -148,6 +179,8 @@ enum AgentIndicatorRules {
                 blockers.append(.closeCheckNotOK(file.closeCheck))
             } else if file.closeCheckTurnId != turnId {
                 blockers.append(.closeCheckForOtherTurn)
+            } else if !closeCheckFollowsRootRest(file, rootRestingSince: input.rootRestingSince) {
+                blockers.append(.closeCheckBeforeRootRest)
             }
             if file.main != .idle {
                 blockers.append(.mainNotIdle(file.main))

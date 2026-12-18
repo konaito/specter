@@ -52,6 +52,7 @@ struct AgentStatusFileTests {
         #expect(f.closeCheck == .ok)
         #expect(f.closeCheckTurnId == "p-2")
         #expect(f.closeCheckShort == "clean")
+        #expect(f.closeCheckUpdatedAt == 1_797_600_120.0)
         #expect(f.attention == .notRequired)
         #expect(f.attentionReason == nil)
         #expect(f.main == .idle)

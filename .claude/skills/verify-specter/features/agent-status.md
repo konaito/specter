@@ -1,6 +1,6 @@
 # 進捗バーのエージェントの状態
 
-各ペインの上端のバー（高さ 2pt）に、そのペインで動く Claude Code の状態を色と動きで出す（konaito/specter#9 の §8）。情報源は2つある。claude が出す OSC 7501（Program Status Protocol rev 0.4）と、hook が書く状態ファイル（`~/.local/state/specter/agent-status/<source>-<sessionId>.json`、契約 v1.2）。どちらも無いペインは、これまでどおり OSC 9;4 の進捗を出す。
+各ペインの上端のバー（高さ 2pt）に、そのペインで動く Claude Code の状態を色と動きで出す（konaito/specter#9 の §8）。情報源は2つある。claude が出す OSC 7501（Program Status Protocol rev 0.4）と、hook が書く状態ファイル（`~/.local/state/specter/agent-status/<source>-<sessionId>.json`、契約 v1.3）。どちらも無いペインは、これまでどおり OSC 9;4 の進捗を出す。
 
 ## Sub-features
 
@@ -9,11 +9,12 @@
 - 黄の静止: 根が blocked（許可、AskUserQuestion、Plan の承認）。根が無いペインでは、古くないファイルの attention が required のとき。落ち着きの待ち（0.3 秒）を飛ばしてすぐ出す
 - 灰の往復: このターンの close-check が checking
 - 灰の静止: 根が error、interrupted、根があるのにファイルが古い、close-check が ok でも緑の条件が欠けている
-- 緑の静止: 根が idle か done、close-check が ok でこのターンのもの、サブエージェントと背面が空、attention が required でない、pid と procStart が生きて一致、ファイルが古くない、main が idle で同じターン
+- 緑の静止: 根が idle か done、close-check が ok でこのターンのもの、サブエージェントと背面が空、attention が required でない、pid と procStart が生きて一致、ファイルが古くない、main が idle で同じターン、`closeCheck.updatedAt` が根が working か blocked から done か idle に移った最後の時刻より新しい（契約 v1.3 の F）
 - 赤の静止: このターンの close-check が ng
 - 何も出さない: ふつうの待機
 - ファイルの照合: tty がペインの pty と一致、pid の制御端末（sysctl の e_tdev）が tty の st_rdev と一致、開始秒が procStart と一致
 - 古さ: `main.updatedAt` が、そのペインで根が working か blocked に移った最後の時刻より新しいこと。`main.updatedAt` が無いファイルは古い
+- 判定の順序: `closeCheck.updatedAt` が無いとき、根が working か blocked から done か idle に移るのをまだ見ていないときは緑を出さない。/compact の後は同じターンの ok で緑に戻らず、理由つきの灰の静止になる（契約 v1.3 で受け入れた後退）
 - 新しいプロンプト（OSC 133 A）とプロセスの終了で、working と blocked の記録を消す
 - ホバー: 上端 18pt にポインタがあると、状態、件数、待ちの理由、close-check の理由を出す
 - 設定 `agent-status-indicator = false` で、7501 の問い合わせに答えず、バーは OSC 9;4 だけになる
@@ -28,8 +29,8 @@
 
 窓の要らない確認（run.sh に入っている）:
 
-- `agentstatus`: `scripts/agentstatus/test.sh`。状態ファイルの読み取り、照合、色と優先順位の決め方の Swift Testing を swiftc で回す。33件
-- `agentstatus-revert`: `scripts/agentstatus/reverts.sh`。緑の条件や照合の決まりを1つずつ外す逆パッチ8件で、対応するテストが落ちる。`agentstatus-revert/revert-check.tsv` が全部 yes
+- `agentstatus`: `scripts/agentstatus/test.sh`。状態ファイルの読み取り、照合、色と優先順位の決め方の Swift Testing を swiftc で回す。36件
+- `agentstatus-revert`: `scripts/agentstatus/reverts.sh`。緑の条件や照合の決まりを1つずつ外す逆パッチ9件で、対応するテストが落ちる。`agentstatus-revert/revert-check.tsv` が全部 yes
 - `zig-program-status`（`--with zig`）: `src/termio/program_status.zig` と C の enum のテスト
 
 窓が要る確認（run.sh には入れていない）:
@@ -55,15 +56,16 @@
 ```bash
 uv run --with pillow --with numpy .claude/skills/verify-specter/scripts/agent_hooks_live.py --pid <pid> \
   --out <本体の checkout>/artifacts/<名前> --hooks-repo ~/Documents/claude-config.wt/<worktree> \
-  --claude ~/.local/share/claude/versions/<版> [--scenes main,race,...] [--real-max 10] [--fake-close-check]
+  --claude ~/.local/share/claude/versions/<版> [--scenes main,race,...] [--real-max 10] [--fake-close-check] [--stop-hook-delay 1]
 ```
 
+- `--stop-hook-delay <秒>` は、agent-state と close-check の Stop の hook の頭に sleep を入れる。根が done になってから Stop を書いたファイルが届くまでの間を延ばし、前の turn の ok が緑で出ないかを見る（契約 v1.3 の F、2026-12-19 に直す前のビルドで1秒の遅れを入れると緑が約1.26秒出て撮れた）
 - `--fake-close-check` は claude を呼ばずに、wrapper が3秒後に ok（red の場面だけ ng）を返す。hook と Specter の経路は本物のまま通るが、判定は偽物になる。sonnet の回数を使い切った後に、台本の直しを流し直すときに使う
 
 - セッションは4つに分ける。A（ペイン 0、git の外、close-check の hook あり）で main、race、queued、queued-noups、compact。B（ペイン 1、close-check の hook なし）で bg、par、bgbash、attn。C（ペイン 2、git init した一時ディレクトリ、close-check あり）で red。D（ペイン 2、C を閉じた後、`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`、close-check なし）で fg
 - close-check の判定は本物の claude（`--claude` の版、sonnet）が出す。runner が起こす claude は `cc-claude` の wrapper を通り、`cc-calls.log` に1回ずつ残る。`--real-max` を超えると claude を呼ばずに終了コード 3 で抜け、判定は error になる。Stop のたびに1回走るので、場面を絞って流すときは前の回の分を引いた値を渡す
 - 撮影は判定の後に上端の 120 ピクセルだけに切る。ペインに依頼文と応答が写るため
-- 判定: `scenes.tsv` の各行が PASS。`timeline.tsv` に、バーの phase、`agent root`（7501 の根が変わった時刻と activeSince）、hook の発火、状態ファイル、close-check の起動を時刻順に並べる。古さの判定は、`agent root ... activeSince=` と状態ファイルの `main.updatedAt` を比べて追える
+- 判定: `scenes.tsv` の各行が PASS。`timeline.tsv` に、バーの phase、`agent root`（7501 の根が変わった時刻と activeSince、restingSince）、hook の発火、状態ファイル、close-check の起動を時刻順に並べる。古さの判定は、`agent root ... activeSince=` と状態ファイルの `main.updatedAt` を比べて追える
 - restart は試験用 app を `test_bundle.sh stop` で止めて `start` で開き直す。新しい pid が最後の行に出るので、その pid で止める
 - 会話の本文は残さない。hooks.jsonl は obs.py の記録で、文字列は決まったキーの値だけが残る。close-check の context.txt と .md は写さない。claude の debug ログは `programStatus=` の行だけにする
 
