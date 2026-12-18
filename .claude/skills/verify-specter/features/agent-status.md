@@ -43,7 +43,8 @@
 3. 本物の claude で確かめるときは `--phases claude` を付ける。3枚のペインで haiku を起動し、許可、AskUserQuestion、Plan の承認を出させる。`claude-timeline.tsv` に色の移り変わり、`checks.tsv` に青と黄を画面とログのどちらで見たか（screen+log、log-only）が残る。CLAUDE_CONFIG_DIR は走らせる環境の値を渡す。
 4. §9 の観測テストの残りは `--phases claude-steps,monitor` で流す。
    - claude-steps: 1枚目のペインで haiku を起動し、通常の応答、長いツール（`sleep 6`、settings で許可済み）、許可（Enter）、取り消し（Esc）、Esc の中断と再開、許可待ちの最中の kill -9 を順に行う。`claude-steps.tsv` に段階ごとの PASS/FAIL と、操作から `agent indicator` のログまでの秒が残る（claude の応答の時間を含む）
-   - monitor: 状態ファイルの置き場を別名に移して戻し、新しいファイルが表示に届くことを見る
+   - monitor: 状態ファイルの置き場を別名に移して戻し、新しいファイルが表示に届くことを見る。本物の置き場を改名するので、hook が書いている間（Claude Code が動いている間）は流さない。置き場を作り直した後は、定期の見直し（rescanInterval 2秒）まで監視が付け直されないので、ログに closeNG が出るのを待ってから撮る
+   - claude の debug ログは、終わるときに `programStatus=` の行だけを `*.status.log` に残して消す。設定や接続先の行が入るため
 5. `scripts/test_bundle.sh stop <pid>` で止め、`scripts/test_bundle.sh unregister` を走らせる。台本は終わるときに自分が書いた `verify-specter-*.json` を消す。
 
 障害の注入でどの理由で弾かれたかは、`log.txt` の `agent status file name=... match=...` と `rejected ... err=...` で見る。

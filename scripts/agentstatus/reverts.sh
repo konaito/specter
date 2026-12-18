@@ -22,7 +22,8 @@ BUILD="${TMPDIR:-/tmp}/agentstatus-reverts.$$"
 BACKUP="$BUILD/backup"
 mkdir -p "$LOG_DIR" "$BACKUP"
 cd "$ROOT" || exit 2
-cp -R "$SRC/." "$BACKUP/"
+cp -R "$SRC/." "$BACKUP/" || exit 2
+[ -n "$(ls -A "$BACKUP")" ] || { echo "backup of $SRC is empty" >&2; exit 2; }
 
 restore() {
   rm -rf "${SRC:?}/"*

@@ -441,15 +441,18 @@ def run(live, phases):
         live.check("monitor-before-dir-removed", panes, {0: "green/steady"})
         for name in os.listdir(STATE_DIR):
             os.remove(os.path.join(STATE_DIR, name)) if name.startswith(PREFIX) else None
-        os.rename(STATE_DIR, STATE_DIR + ".verify-moved")
-        live.check("monitor-dir-moved-away", panes, {})
-        os.makedirs(STATE_DIR)
         moved = STATE_DIR + ".verify-moved"
-        for name in os.listdir(moved):
-            os.rename(os.path.join(moved, name), os.path.join(STATE_DIR, name))
-        os.rmdir(moved)
+        os.rename(STATE_DIR, moved)
+        try:
+            live.check("monitor-dir-moved-away", panes, {})
+        finally:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            for name in os.listdir(moved):
+                os.replace(os.path.join(moved, name), os.path.join(STATE_DIR, name))
+            os.rmdir(moved)
         time.sleep(0.5)
         t = live.state("a", a_pid, A["tty"], "red")
+        live.wait_phase(A["tty"], "closeNG", t, timeout=5)
         live.check("monitor-dir-recreated", panes, {0: "red/steady"}, (A["tty"], "closeNG", t))
         live.reset(panes)
 
@@ -634,6 +637,20 @@ def run_claude_steps(live, pane):
     steps.close()
 
 
+def keep_status_lines_only(out):
+    for root, _, names in os.walk(out):
+        for name in names:
+            if name.startswith("debug") and name.endswith(".log"):
+                path = os.path.join(root, name)
+                with open(path, errors="replace") as f:
+                    kept = [line for line in f if "programStatus=" in line]
+                with open(path[:-len(".log")] + ".status.log", "w") as f:
+                    f.writelines(re.sub(r"^(\S+) .*?(programStatus=\S+).*$", r"\1 \2", l) for l in kept)
+                os.remove(path)
+            elif name == "latest" and os.path.islink(os.path.join(root, name)):
+                os.remove(os.path.join(root, name))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pid", type=int, required=True)
@@ -654,6 +671,7 @@ def main():
         live.fronts.write(f"before\t{front0}\t-\nafter\t{front1}\t-\n")
         for f in (live.checks, live.latency, live.fronts):
             f.close()
+        keep_status_lines_only(a.out)
     ok = sum(1 for line in open(os.path.join(a.out, "checks.tsv")) if line.rstrip().endswith("\tOK"))
     print(f"[agent-live] OK={ok} NG={live.failed} out={a.out}")
     sys.exit(1 if live.failed else 0)
