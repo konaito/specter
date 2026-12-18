@@ -102,6 +102,7 @@ export function fakeWorld(opts: FakeOptions = {}) {
     return s;
   };
   const paneOfPid = new Map<number, string>();
+  const launched = new Map<string, string>(); // split で起こしたコマンドの sessionId → ペインの tty。セッションの開始より先に見える
 
   const world: World = {
     stateDir,
@@ -128,9 +129,11 @@ export function fakeWorld(opts: FakeOptions = {}) {
       // コマンドの中の --session-id と --name から子のセッションを起動する
       const sid = /--session-id (\S+)/.exec(p.command)?.[1] ?? "";
       const name = /--name (\S+)/.exec(p.command)?.[1] ?? "";
+      if (sid) launched.set(sid, t.tty);
       at(opts.startDelayMs ?? 300, () => { if (terms.some((x) => x.id === t.id)) startSession(sid, name, p.cwd, t.tty); });
       return { id: t.id, tty: t.tty, equalized: true };
     },
+    launchedTty: (sid) => { tick(); const tty = launched.get(sid); return tty && terms.some((t) => t.tty === tty) ? tty : null; },
     equalize: (id) => { tick(); calls.push({ op: "equalize", id, at: now, terms: termIds() }); return terms.some((t) => t.id === id); },
     closeTerminal: (id) => {
       calls.push({ op: "close", id, at: now, terms: termIds() });

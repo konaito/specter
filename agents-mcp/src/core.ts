@@ -27,6 +27,8 @@ export type World = {
   // span があれば、anchor と span のペインを全部含む最小の部分木を割る（Specter の split … spanning）。
   // 古い Specter.app が spanning を知らず anchor のペイン1枚だけを割ったときは narrowed を true にする
   split(p: { anchor: string; direction: Direction; cwd: string; command: string; span?: string[] }): { id: string; tty: string; equalized: boolean; narrowed?: boolean };
+  // 引数に --session-id <sessionId> を持つプロセスの tty（Apple event を使わない）。split が投げた後に、子が起動していたかを見る（konaito/specter#5）
+  launchedTty(sessionId: string): string | null;
   equalize(terminalId: string): boolean;
   closeTerminal(terminalId: string): void;
   focus(terminalId: string): void;
