@@ -60,7 +60,7 @@ CC_DIR = os.path.expanduser("~/.claude/close-check")
 HERE = os.path.dirname(os.path.abspath(__file__))
 WT = os.path.abspath(os.path.join(HERE, "../../../.."))
 BLUE = "(?:runningUnknown|mainRunning)"
-LOG_RE = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+).*agent (indicator|root) tty=(\S+) (?:phase|root)=(\S+)(?: activeSince=(\S+))?")
+LOG_RE = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+).*agent (indicator|root) tty=(\S+) (?:phase|root)=(\S+)(?: activeSince=(\S+))?(?: restingSince=(\S+))?")
 SESSION_A, SESSION_B, SESSION_C, SESSION_D = ("A", "B", "C", "D")
 SCENES_A = ("main", "race", "queued", "queued-noups", "compact")
 SCENES_B = ("fg", "bg", "par", "bgbash", "attn")
@@ -70,7 +70,7 @@ def now():
     return time.time()
 
 
-def build_settings(repo, out, wrapper, with_close_check):
+def build_settings(repo, out, wrapper, with_close_check, stop_delay=0.0):
     tmp = os.path.join(out, "settings-src")
     os.makedirs(tmp, exist_ok=True)
     path = os.path.join(out, "settings-full.json" if with_close_check else "settings-no-close-check.json")
@@ -91,6 +91,8 @@ def build_settings(repo, out, wrapper, with_close_check):
                     new, n = prefix.subn(f"env -u CLOSE_CHECK_CHILD CLOSE_CHECK_CLAUDE={wrapper} /usr/bin/python3 ", cmd)
                     if n != 1:
                         raise SystemExit(f"想定外の hook の形: {cmd}")
+                    if event == "Stop" and stop_delay > 0:
+                        new = f"sleep {stop_delay}; {new}"
                     replaced += 1
                     h = dict(h, command=new)
                 hooks.append(h)
@@ -463,6 +465,10 @@ def turn_paths(run, sid, since):
     return ups, stops, no_ups, notif
 
 
+def first_seen(rows, prompt_id):
+    return min((r["ts"] for r in rows if (r.get("payload") or {}).get("prompt_id") == prompt_id), default=None)
+
+
 def wrong_greens(run, sid, tty, since):
     wrong = []
     rows = run.hooks(sid, since - 60)
@@ -473,6 +479,11 @@ def wrong_greens(run, sid, tty, since):
         turn = st and st["turnId"]
         if not st or st["closeCheck"]["turnId"] != turn:
             wrong.append(f"{p}@{t - since:.1f}s 判定の turn が今の turn と違う")
+            continue
+        before = [r for r in rows if r.get("event") == "Stop" and r["ts"] < t]
+        pid = (before[-1].get("payload") or {}).get("prompt_id") if before else None
+        if pid and pid != turn and (first_seen(rows, pid) or 0) > (first_seen(rows, turn) or 0):
+            wrong.append(f"{p}@{t - since:.1f}s turn={str(turn)[:8]} の判定だが、その前に新しい turn={pid[:8]} の Stop が発火していた")
             continue
         nxt = next((r for r in rows if r.get("event") == "Stop" and r["ts"] > t), None)
         nid = (nxt or {}).get("payload", {}).get("prompt_id")
@@ -513,7 +524,9 @@ def scene_queued_noups(run):
     d_path = bool(stop_d and stop_d["payload"].get("prompt_id") in no_ups)
     seq = ">".join(run.phases(tty, t0))
     detail = (f"{seq} ; launch={str(launch)[:8]} notif={str(nid)[:8]} final={str((stop_d or {}).get('payload', {}).get('prompt_id'))[:8]} ; "
-              f"ups={[(str(u)[:8], tag) for u, tag in ups]} ; stops_without_ups={[str(x)[:8] for x in no_ups]} ; wrong={wrong}")
+              f"ups={[(str(u)[:8], tag) for u, tag in ups]} ; stops_without_ups={[str(x)[:8] for x in no_ups]} ; "
+              f"stop_hook_delay={run.args.stop_hook_delay} ; wrong={wrong}")
+    seconds = f"D の Stop→最初の緑か赤 {t_res - stop_d['ts']:.3f}s" if (t_res and stop_d) else ""
     if not (sstop and notif):
         run.record("queued-noups", "キューの依頼（D の経路）", "未検証", "通知の turn の最中に打った依頼が UPS なしの turn になる", "通知の turn を捕まえられなかった: " + detail)
         return
@@ -521,7 +534,7 @@ def scene_queued_noups(run):
     if ok and not d_path:
         ok = "未検証"
     run.record("queued-noups", "キューの依頼（D の経路）", ok, "UPS なしで始まった turn の間、前の turn の ok で緑にならず、緑は最後の turn の判定でだけ出る",
-               detail, "", " ".join(shots))
+               detail, seconds, " ".join(shots))
 
 
 def scene_queued(run):
@@ -852,7 +865,7 @@ def write_timeline(run):
         m = LOG_RE.match(line)
         if m and m.group(3) in ttys:
             t = datetime.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S.%f").timestamp()
-            rows.append((t, ttys[m.group(3)], m.group(2), m.group(4) + (f" activeSince={m.group(5)}" if m.group(5) else "")))
+            rows.append((t, ttys[m.group(3)], m.group(2), m.group(4) + (f" activeSince={m.group(5)}" if m.group(5) else "") + (f" restingSince={m.group(6)}" if m.group(6) else "")))
     if os.path.exists(run.hooks_path):
         for line in open(run.hooks_path):
             r = json.loads(line)
@@ -936,6 +949,7 @@ def main():
     ap.add_argument("--scenes", default="main,race,queued,queued-noups,compact,red,fg,bg,par,bgbash,attn,restart")
     ap.add_argument("--real-max", type=int, default=10)
     ap.add_argument("--fake-close-check", action="store_true")
+    ap.add_argument("--stop-hook-delay", type=float, default=0.0)
     args = ap.parse_args()
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
@@ -948,12 +962,13 @@ def main():
     if args.fake_close_check:
         open(mode_file, "w").write("ok")
     write_wrapper(wrapper, args.claude, calls, args.real_max, mode_file)
-    settings_full = build_settings(args.hooks_repo, out, wrapper, True)
-    settings_nocc = build_settings(args.hooks_repo, out, wrapper, False)
+    settings_full = build_settings(args.hooks_repo, out, wrapper, True, args.stop_hook_delay)
+    settings_nocc = build_settings(args.hooks_repo, out, wrapper, False, args.stop_hook_delay)
     with open(os.path.join(out, "env.txt"), "w") as f:
         f.write(subprocess.run([args.claude, "--version"], capture_output=True, text=True).stdout)
         f.write(f"claude={args.claude}\nhooks_repo={args.hooks_repo} {subprocess.run(['git', '-C', args.hooks_repo, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout}")
         f.write(f"specter={subprocess.run(['git', '-C', WT, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout}")
+        f.write(f"stop_hook_delay={args.stop_hook_delay}\n")
 
     live = agent_live.Live(args.pid, out)
     front0 = agent_live.asn(agent_live.sh("lsappinfo", "front"))
