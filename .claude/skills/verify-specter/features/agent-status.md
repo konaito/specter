@@ -47,7 +47,8 @@
    - monitor: 状態ファイルの置き場を別名に移して戻し、新しいファイルが表示に届くことを見る。本物の置き場を改名するので、hook が書いている間（Claude Code が動いている間）は流さない。置き場を作り直した後は、定期の見直し（rescanInterval 2秒）まで監視が付け直されないので、ログに closeNG が出るのを待ってから撮る
    - claude の debug ログは、終わるときに `programStatus=` の行だけを `*.status.log` に残して消す。設定や接続先の行が入るため
 5. hook との通し（claude-config の hook が書いた状態ファイルを読ませる）は `scripts/agent_hooks_live.py` で流す。下の「hook との通し」を見る。
-6. `scripts/test_bundle.sh stop <pid>` で止め、`scripts/test_bundle.sh unregister` を走らせる。台本は終わるときに自分が書いた `verify-specter-*.json` を消す。
+6. `agent-status-indicator = false` の確認は、`scripts/test_bundle.sh start -- --agent-status-indicator=false` で起動し直し、`--phases osc94,disabled --claude ~/.local/share/claude/versions/<版>` で流す。試験用 app の App Support の置き場はビルド時の bundle ID（jp.fybe.specter）で決まり、本人の Specter と同じ設定ファイルを読む。そのため設定はファイルに書かず、起動の引数で渡す。disabled は、7501 と照合される状態ファイルを入れても 9;4 のバーのままであること、`agent indicator`・`program status state=`・状態ファイルの照合のログが0行であること、本物の claude の debug ログの programStatus が yes でないことを見る。osc7501、files、faults はこの設定では作りの上で落ちるので流さない
+7. `scripts/test_bundle.sh stop <pid>` で止め、`scripts/test_bundle.sh unregister` を走らせる。台本は終わるときに自分が書いた `verify-specter-*.json` を消す。
 
 ## hook との通し
 

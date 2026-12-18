@@ -91,12 +91,12 @@ run.sh は最後に自分で呼ぶ。消すのは mcp-drive が作った `verify
 | scripts/agentstatus.sh | `agentstatus.sh` エージェントの状態の Swift のテスト |
 | scripts/agentstatus_revert.sh | `OUT=<dir> agentstatus_revert.sh` エージェントの状態の逆パッチ |
 | scripts/zig_program_status.sh | `zig_program_status.sh` OSC 7501 の記録の Zig テスト（重い） |
-| scripts/agent_live.py | `uv run --with pillow --with numpy agent_live.py --pid <pid> --out <dir> [--phases osc94,osc7501,files,faults,multi,claude,claude-steps,monitor]` 試験用 bundle のペインに OSC と状態ファイルを入れ、撮影とログでバーを判定する（features/agent-status.md） |
+| scripts/agent_live.py | `uv run --with pillow --with numpy agent_live.py --pid <pid> --out <dir> [--phases osc94,osc7501,files,faults,multi,claude,claude-steps,monitor,disabled] [--claude <claude の実行ファイル>]` 試験用 bundle のペインに OSC と状態ファイルを入れ、撮影とログでバーを判定する（features/agent-status.md） |
 | scripts/agent_hooks_live.py | `uv run --with pillow --with numpy agent_hooks_live.py --pid <pid> --out <dir> --hooks-repo <claude-config の worktree> [--claude <claude の実行ファイル>] [--scenes ...] [--real-max N] [--fake-close-check] [--stop-hook-delay 秒]` 本物の claude に claude-config の hook を入れて試験用 bundle のペインで動かし、hook の状態ファイルと 7501 の両方からバーを判定する（features/agent-status.md の「hook との通し」） |
 | scripts/agent_bar.py | `uv run --with pillow --with numpy agent_bar.py <label> <png>...` 撮影からバーの色と動きを出す |
 | scripts/agent_state.py | `agent_state.py write <dir> <name> <pid> <tty> <case>` 試験用の状態ファイル（契約 v1.3）を書く |
 | scripts/winlist.swift | agent_live.py が swiftc で組む。pid の窓の CGWindowID と位置を出す |
 | scripts/cleanup.sh | `cleanup.sh <OUT>` |
-| scripts/test_bundle.sh | `test_bundle.sh start [<.app>]` / `stop <pid>` / `unregister` 試験用 bundle（jp.fybe.specter.verify）を背面で起動する、止める。窓が要る手順（features/script-split-focus.md、split-equalize.md の layout-live、agent-status.md）で使う。署名は `build-specter.sh --check-sign` の identity。start は起動から8秒、0.2秒おきに前面を見て、変わったら終了コード 3 |
+| scripts/test_bundle.sh | `test_bundle.sh start [<.app>] [-- <設定の引数>...]` / `stop <pid>` / `unregister` 試験用 bundle（jp.fybe.specter.verify）を背面で起動する、止める。窓が要る手順（features/script-split-focus.md、split-equalize.md の layout-live、agent-status.md）で使う。署名は `build-specter.sh --check-sign` の identity。start は起動から8秒、0.2秒おきに前面を見て、変わったら終了コード 3。`--` の後ろは `open --args` で試験用 app だけに渡す（設定ファイルは本人の Specter と共有なので書かない） |
 | agents-mcp/test/revert-check.sh | `revert-check.sh [ログの置き場]` 逆パッチを1件ずつ当てる。パッチの1行目 `# test: <テスト名の正規表現>` |
 | agents-mcp/test/drive.ts | `bun run test/drive.ts <証拠の置き場> [--registry <agents.json>]` |
