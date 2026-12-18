@@ -27,6 +27,8 @@ Preconditions:
 - **テスト。** `scripts/agents_mcp.sh`。最後の行が `bun test exit=0  typecheck exit=0`。
 - **逆パッチ。** `OUT=<dir> scripts/mcp_revert.sh`。`<dir>/mcp-revert/revert-check.tsv` の reverted_fails と clean_passes が全部 yes、最後の行が `patches=17`。
 
+- **split が投げた後に子を見つける道の実機（窓が要る、run.sh には入れていない）。** `scripts/test_bundle.sh start` で試験用 app を背面に起動し、`cd agents-mcp && bun run test/recover-live.ts --bundle jp.fybe.specter.verify --out <本体の checkout>/artifacts/<名前> [--root <割るペインの id>]`。終了コード 0 で、`<out>/checks.tsv` が全部 OK（11件）。既存のペインを割るだけで、新しい窓とタブは開かない。子のペインでは claude を起こさない。逆パッチ（5-split-recover と 5-anchor-pane）を当てると5件が NG になり、次の spawn が本物の -1719 で落ちる（2026-12-19）
+
 ## Gotchas
 
 - test.failing の反例テストが「passed」で落ちたら、反例が直った印。テストの failing を外し、台帳の分類を書き換える。
