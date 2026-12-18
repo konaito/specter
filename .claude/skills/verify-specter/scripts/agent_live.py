@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agent_bar  # noqa: E402
 import agent_state  # noqa: E402
@@ -214,13 +215,15 @@ class Live:
         paths = []
         for i in range(frames):
             p = os.path.join(self.shots, f"{scene}-{i}.png")
-            for attempt in range(3):
-                if subprocess.run(["screencapture", "-l", str(self.wid), "-o", "-x", p]).returncode == 0:
+            for attempt in range(5):
+                if subprocess.run(["screencapture", "-l", str(self.wid), "-o", "-x", p],
+                                  capture_output=True).returncode == 0:
                     break
-                self.log(f"screencapture failed wid={self.wid} attempt={attempt} windows={self.window_candidates()}")
-                time.sleep(0.5)
+                self.log(f"screencapture failed wid={self.wid} attempt={attempt}")
+                time.sleep(1)
             else:
-                raise SystemExit(f"窓 {self.wid} を撮れない")
+                self.fronts.write(f"{scene}\tscreen unavailable\t-\n")
+                return []
             paths.append(p)
             if i + 1 < frames:
                 time.sleep(gap)
@@ -233,6 +236,8 @@ class Live:
         return paths
 
     def bars(self, paths):
+        if not paths:
+            return None
         frames = [agent_bar.bars(p) for p in paths]
         out = []
         for b in frames[0]:
@@ -258,6 +263,8 @@ class Live:
             self.osc94(p["tty"], "1;100")
             time.sleep(0.8)
             found = self.bars(self.capture(f"calibrate-{i}", frames=1))
+            if found is None:
+                raise SystemExit(f"ペイン {i} の校正で窓を撮れない")
             self.osc94(p["tty"], "0")
             time.sleep(0.5)
             known = [(q["y"], q["x0"], q["x1"]) for q in panes[:i]]
@@ -270,6 +277,11 @@ class Live:
     def check(self, scene, panes, expected, latency=None):
         time.sleep(1.0)
         found = self.bars(self.capture(scene))
+        if found is None:
+            self.failed += 1
+            self.checks.write(f"{scene}\t-\t{expected}\tscreen unavailable\tNG\n")
+            self.checks.flush()
+            return
         for i, p in enumerate(panes):
             mine = [b for b in found if abs(b["y"] - p["y"]) <= 3 and b["x0"] >= p["x0"] - 3 and b["x1"] <= p["x1"] + 3]
             for b in mine:
@@ -292,6 +304,19 @@ class Live:
             self.osc94(p["tty"], "0")
         self.remove_states()
         time.sleep(0.6)
+
+    def wait_phase(self, tty, phase, since, timeout=60):
+        pat = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+).*agent indicator tty=" + re.escape(tty) + r" phase=" + phase + r" ")
+        end = time.time() + timeout
+        while time.time() < end:
+            for line in open(self.log_path, errors="replace"):
+                m = pat.match(line)
+                if m:
+                    t = datetime.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S.%f").timestamp()
+                    if t >= since - 0.05:
+                        return t
+            time.sleep(0.3)
+        return None
 
     def write_latency(self):
         self.stop_log()
@@ -405,6 +430,29 @@ def run(live, phases):
     if "claude" in phases:
         run_claude(live, panes)
 
+    if "claude-steps" in phases:
+        run_claude_steps(live, A)
+
+    if "monitor" in phases:
+        live.osc7501(A["tty"], state="working", app="claude-code")
+        time.sleep(0.1)
+        live.osc7501(A["tty"], state="done", app="claude-code")
+        live.state("a", a_pid, A["tty"], "green")
+        live.check("monitor-before-dir-removed", panes, {0: "green/steady"})
+        for name in os.listdir(STATE_DIR):
+            os.remove(os.path.join(STATE_DIR, name)) if name.startswith(PREFIX) else None
+        os.rename(STATE_DIR, STATE_DIR + ".verify-moved")
+        live.check("monitor-dir-moved-away", panes, {})
+        os.makedirs(STATE_DIR)
+        moved = STATE_DIR + ".verify-moved"
+        for name in os.listdir(moved):
+            os.rename(os.path.join(moved, name), os.path.join(STATE_DIR, name))
+        os.rmdir(moved)
+        time.sleep(0.5)
+        t = live.state("a", a_pid, A["tty"], "red")
+        live.check("monitor-dir-recreated", panes, {0: "red/steady"}, (A["tty"], "closeNG", t))
+        live.reset(panes)
+
     if "multi" in phases:
         C = panes[2]
         b_pid = live.shell_pid(B["tty"])
@@ -454,7 +502,7 @@ def run_claude(live, panes):
         live.type_text(panes[i], prompt)
     seen = [set() for _ in prompts]
     for n in range(80):
-        found = live.bars(live.capture(f"claude-{n:02d}", frames=2, gap=0.3))
+        found = live.bars(live.capture(f"claude-{n:02d}", frames=2, gap=0.3)) or []
         row = []
         for i, p in enumerate(panes[: len(prompts)]):
             mine = [b for b in found if abs(b["y"] - p["y"]) <= 3 and b["x0"] >= p["x0"] - 3 and b["x1"] <= p["x1"] + 3]
@@ -486,6 +534,104 @@ def run_claude(live, panes):
     for i in range(len(prompts)):
         live.type_text(panes[i], "/exit")
     time.sleep(3)
+
+
+def run_claude_steps(live, pane):
+    work = os.path.join(live.out, "claude-steps")
+    os.makedirs(os.path.join(work, ".plans"), exist_ok=True)
+    settings = os.path.join(work, "settings.json")
+    with open(settings, "w") as f:
+        f.write('{"permissions":{"defaultMode":"default","allow":["Bash(sleep:*)"]},"plansDirectory":"%s/.plans"}' % work)
+    env = f"CLAUDE_CONFIG_DIR={os.environ['CLAUDE_CONFIG_DIR']} " if os.environ.get("CLAUDE_CONFIG_DIR") else ""
+    debug = os.path.join(work, "debug.log")
+    tty = pane["tty"]
+    steps = open(os.path.join(live.out, "claude-steps.tsv"), "w")
+    steps.write("step\toperation\texpected\tobserved\tseconds_from_action\tresult\n")
+
+    def record(step, op, expected, t_action, t_seen, extra=""):
+        ok = t_seen is not None
+        if not ok:
+            live.failed += 1
+        dt = f"{t_seen - t_action:.3f}" if ok else "-"
+        steps.write(f"{step}\t{op}\t{expected}\t{('seen ' + extra) if ok else 'not seen'}\t{dt}\t{'PASS' if ok else 'FAIL'}\n")
+        steps.flush()
+        live.log(f"{step:24s} {expected:28s} {'PASS' if ok else 'FAIL'} {dt}")
+
+    def claude_pid():
+        for row in sh("ps", "-t", tty.replace("/dev/", ""), "-o", "pid=,comm=", check=False).splitlines():
+            pid, comm = row.split(None, 1)
+            if comm.strip().endswith("claude") or "/claude" in comm:
+                return int(pid)
+        return None
+
+    live.type_text(pane, f"cd {work} && env {env}~/.local/bin/claude --debug-file {debug} --setting-sources project,local "
+                         f"--settings {settings} --strict-mcp-config --model haiku")
+    for _ in range(60):
+        if os.path.exists(debug) and "programStatus=yes" in open(debug, errors="replace").read():
+            break
+        time.sleep(0.5)
+    else:
+        raise SystemExit("claude が 30 秒で起動しない")
+    time.sleep(1.5)
+    shot = lambda name: live.capture(f"steps-{name}", frames=2, gap=0.3)
+
+    t = time.time(); live.type_text(pane, "Reply with the single word OK.")
+    record("2-answer", "通常の質問", "blue (runningUnknown)", t, live.wait_phase(tty, "runningUnknown", t))
+    record("2-answer-done", "応答完了", "none", t, live.wait_phase(tty, "none", t))
+
+    t = time.time(); live.type_text(pane, "Run the bash command `sleep 6` and then reply DONE.")
+    seen = live.wait_phase(tty, "runningUnknown", t)
+    time.sleep(2.5)
+    bars = live.bars(shot("3-long-tool"))
+    if bars is None:
+        record("3-long-tool", "長いツール実行（sleep 6）", "blue (screen unavailable, log)", t, seen, "screen=unavailable")
+    else:
+        blue = any(b["tint"] == "blue" and b["shape"] == "bounce" for b in bars)
+        record("3-long-tool", "長いツール実行（sleep 6）", "blue bounce on screen", t, seen if blue else None, f"screen={[(b['tint'], b['shape']) for b in bars]}")
+    record("3-long-tool-done", "ツールの後の応答完了", "none", t, live.wait_phase(tty, "none", t))
+
+    t = time.time(); live.type_text(pane, "Run the bash command `touch allowed.txt` and then reply DONE.")
+    seen = live.wait_phase(tty, "attention", t)
+    bars = live.bars(shot("5-permission"))
+    if bars is None:
+        record("5-permission", "許可ダイアログ", "yellow (screen unavailable, log)", t, seen, "screen=unavailable")
+    else:
+        yellow = any(b["tint"] == "yellow" for b in bars)
+        record("5-permission", "許可ダイアログ", "yellow on screen", t, seen if yellow else None, f"screen={[(b['tint'], b['shape']) for b in bars]}")
+    t = time.time(); live.key(pane, "enter")
+    record("6-allow", "許可（Enter で Yes）", "attention cleared", t, live.wait_phase(tty, "(?:runningUnknown|none)", t))
+    record("6-allow-done", "許可の後の応答完了", "none", t, live.wait_phase(tty, "none", t),
+           f"allowed.txt={'yes' if os.path.exists(os.path.join(work, 'allowed.txt')) else 'no'}")
+
+    t = time.time(); live.type_text(pane, "Run the bash command `touch denied.txt` and then reply DONE.")
+    record("6-cancel-prompt", "許可ダイアログ", "yellow (attention)", t, live.wait_phase(tty, "attention", t))
+    t = time.time(); live.key(pane, "escape")
+    record("6-cancel", "取り消し（Esc）", "none", t, live.wait_phase(tty, "none", t),
+           f"denied.txt={'yes' if os.path.exists(os.path.join(work, 'denied.txt')) else 'no'}")
+
+    t = time.time(); live.type_text(pane, "Run the bash command `sleep 30` and then reply DONE.")
+    live.wait_phase(tty, "runningUnknown", t)
+    time.sleep(3)
+    t = time.time(); live.key(pane, "escape")
+    record("13-esc", "Esc による中断（sleep 30 の途中）", "none", t, live.wait_phase(tty, "none", t))
+
+    t = time.time(); live.type_text(pane, "Reply with the single word AGAIN.")
+    record("14-resume", "中断後の再開", "blue (runningUnknown)", t, live.wait_phase(tty, "runningUnknown", t))
+    record("14-resume-done", "再開の応答完了", "none", t, live.wait_phase(tty, "none", t))
+
+    t = time.time(); live.type_text(pane, "Run the bash command `touch killed.txt` and then reply DONE.")
+    record("18-kill-prompt", "許可ダイアログ", "yellow (attention)", t, live.wait_phase(tty, "attention", t))
+    pid = claude_pid()
+    if pid is None or not live.owner_ok(tty):
+        raise SystemExit("claude の pid が見つからない")
+    t = time.time(); os.kill(pid, 9)
+    seen = live.wait_phase(tty, "none", t)
+    time.sleep(1)
+    shown = live.bars(shot("18-killed"))
+    yellow = [b for b in (shown or []) if b["tint"] == "yellow"]
+    record("18-kill", "claude を kill -9（許可待ちの最中）", "yellow disappears", t, seen if not yellow else None,
+           f"pid={pid} screen={'unavailable' if shown is None else [(b['tint'], b['shape']) for b in shown]}")
+    steps.close()
 
 
 def main():
