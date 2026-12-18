@@ -92,6 +92,7 @@ run.sh は最後に自分で呼ぶ。消すのは mcp-drive が作った `verify
 | scripts/agentstatus_revert.sh | `OUT=<dir> agentstatus_revert.sh` エージェントの状態の逆パッチ |
 | scripts/zig_program_status.sh | `zig_program_status.sh` OSC 7501 の記録の Zig テスト（重い） |
 | scripts/agent_live.py | `uv run --with pillow --with numpy agent_live.py --pid <pid> --out <dir> [--phases osc94,osc7501,files,faults,multi,claude,claude-steps,monitor]` 試験用 bundle のペインに OSC と状態ファイルを入れ、撮影とログでバーを判定する（features/agent-status.md） |
+| scripts/agent_hooks_live.py | `uv run --with pillow --with numpy agent_hooks_live.py --pid <pid> --out <dir> --hooks-repo <claude-config の worktree> [--claude <claude の実行ファイル>] [--scenes ...] [--real-max N] [--fake-close-check]` 本物の claude に claude-config の hook を入れて試験用 bundle のペインで動かし、hook の状態ファイルと 7501 の両方からバーを判定する（features/agent-status.md の「hook との通し」） |
 | scripts/agent_bar.py | `uv run --with pillow --with numpy agent_bar.py <label> <png>...` 撮影からバーの色と動きを出す |
 | scripts/agent_state.py | `agent_state.py write <dir> <name> <pid> <tty> <case>` 試験用の状態ファイル（契約 v1.2）を書く |
 | scripts/winlist.swift | agent_live.py が swiftc で組む。pid の窓の CGWindowID と位置を出す |

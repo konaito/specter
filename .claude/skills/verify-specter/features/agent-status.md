@@ -45,7 +45,34 @@
    - claude-steps: 1枚目のペインで haiku を起動し、通常の応答、長いツール（`sleep 6`、settings で許可済み）、許可（Enter）、取り消し（Esc）、Esc の中断と再開、許可待ちの最中の kill -9 を順に行う。`claude-steps.tsv` に段階ごとの PASS/FAIL と、操作から `agent indicator` のログまでの秒が残る（claude の応答の時間を含む）
    - monitor: 状態ファイルの置き場を別名に移して戻し、新しいファイルが表示に届くことを見る。本物の置き場を改名するので、hook が書いている間（Claude Code が動いている間）は流さない。置き場を作り直した後は、定期の見直し（rescanInterval 2秒）まで監視が付け直されないので、ログに closeNG が出るのを待ってから撮る
    - claude の debug ログは、終わるときに `programStatus=` の行だけを `*.status.log` に残して消す。設定や接続先の行が入るため
-5. `scripts/test_bundle.sh stop <pid>` で止め、`scripts/test_bundle.sh unregister` を走らせる。台本は終わるときに自分が書いた `verify-specter-*.json` を消す。
+5. hook との通し（claude-config の hook が書いた状態ファイルを読ませる）は `scripts/agent_hooks_live.py` で流す。下の「hook との通し」を見る。
+6. `scripts/test_bundle.sh stop <pid>` で止め、`scripts/test_bundle.sh unregister` を走らせる。台本は終わるときに自分が書いた `verify-specter-*.json` を消す。
+
+## hook との通し
+
+`agent_hooks_live.py` は、claude-config の worktree の settings.json から `# agent-state` と `# close-check-state` の付いた hook だけを verify-claude-config の build_settings.py で抜き、worktree の hooks/ を指す形にして `--setting-sources project,local --settings` で渡す。共有の ~/.claude の設定と hooks には触らない。状態ファイルは本物の置き場に書かれ、終わるときにこの台本のセッションの sid の分と ~/.claude/close-check/<sid>.* を消す。
+
+```bash
+uv run --with pillow --with numpy .claude/skills/verify-specter/scripts/agent_hooks_live.py --pid <pid> \
+  --out <本体の checkout>/artifacts/<名前> --hooks-repo ~/Documents/claude-config.wt/<worktree> \
+  --claude ~/.local/share/claude/versions/<版> [--scenes main,race,...] [--real-max 10] [--fake-close-check]
+```
+
+- `--fake-close-check` は claude を呼ばずに、wrapper が3秒後に ok（red の場面だけ ng）を返す。hook と Specter の経路は本物のまま通るが、判定は偽物になる。sonnet の回数を使い切った後に、台本の直しを流し直すときに使う
+
+- セッションは4つに分ける。A（ペイン 0、git の外、close-check の hook あり）で main、race、queued、queued-noups、compact。B（ペイン 1、close-check の hook なし）で bg、par、bgbash、attn。C（ペイン 2、git init した一時ディレクトリ、close-check あり）で red。D（ペイン 2、C を閉じた後、`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`、close-check なし）で fg
+- close-check の判定は本物の claude（`--claude` の版、sonnet）が出す。runner が起こす claude は `cc-claude` の wrapper を通り、`cc-calls.log` に1回ずつ残る。`--real-max` を超えると claude を呼ばずに終了コード 3 で抜け、判定は error になる。Stop のたびに1回走るので、場面を絞って流すときは前の回の分を引いた値を渡す
+- 判定: `scenes.tsv` の各行が PASS。`timeline.tsv` に、バーの phase、`agent root`（7501 の根が変わった時刻と activeSince）、hook の発火、状態ファイル、close-check の起動を時刻順に並べる。古さの判定は、`agent root ... activeSince=` と状態ファイルの `main.updatedAt` を比べて追える
+- restart は試験用 app を `test_bundle.sh stop` で止めて `start` で開き直す。新しい pid が最後の行に出るので、その pid で止める
+- 会話の本文は残さない。hooks.jsonl は obs.py の記録で、文字列は決まったキーの値だけが残る。close-check の context.txt と .md は写さない。claude の debug ログは `programStatus=` の行だけにする
+
+## Gotchas（hook との通し）
+
+- 2.1.352 の Agent ツールは既定で背面に起動する。前面を指示しても haiku は run_in_background を付けない。前面のサブエージェント（§9-8）は `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` を付けたセッションでしか作れない（claude-config の artifacts/issue8/sub-findings.md の sub-fgnobg と同じ）
+- 応答中に打った依頼は、実行中の Bash を背面に回して（tool_response の `backgroundedToDeliver…`）同じ turn に取り込まれることが多い。このとき Stop の background_tasks に shell が running で入り、紫が出るのは正しい。UPS の無い turn（契約 v1.2 の D）は queued-noups の形（背面のサブエージェントの通知の turn の最中に打つ）で起きやすいが、毎回とは限らない
+- git の一時ディレクトリは /private/tmp の信頼を引き継がず、フォルダの信頼の確認が出る。この間は SessionStart の hook も走らない。設定が hook と許可を持つので、選ばれているのは「No, exit」で、Enter だけでは claude が終わる（2026-12-19、tmux で画面を見て確かめた）。launch は8秒たっても状態ファイルができなければ、下矢印（`arrowDown`）と Enter を1回ずつ送る（scenes.tsv の `trust_enter=True`）。そのアカウントの .claude.json に一時ディレクトリの信頼が残る
+- 人が打った依頼では、Specter が 7501 の working を受けた時刻（`agent root ... activeSince=`）の 0.034〜0.070 秒後に UserPromptSubmit の hook が発火した（2026-12-19 の通しで18回）。hook の発火時刻が main.updatedAt に入るので、依頼の直後から状態ファイルは古くない側になり、青は mainRunning になる。task-notification の turn では根が working のまま変わらないので、activeSince は前の turn のまま
+- 背面の処理が動いている間、7501 の根は working のままで、done になるのは背面も終わった最後の turn の Stop の後だった
 
 障害の注入でどの理由で弾かれたかは、`log.txt` の `agent status file name=... match=...` と `rejected ... err=...` で見る。
 
