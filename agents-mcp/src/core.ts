@@ -398,6 +398,9 @@ export function createCore(w: World) {
     return alive;
   };
   const lv = (r: AgentRecord, sessions: Map<string, SessionInfo>, terms: () => Term[]) => liveness(r, sessions, paneAlive(terms), w.now());
+  // closedAt があってセッションの無い記録は closed か exited で、どちらも動いておらず上限にも数えない。
+  // ペインの有無（osascript）を聞かずに決まるので、spawn の前に聞かない（konaito/specter#7）
+  const closedWithoutSession = (r: AgentRecord, sessions: Map<string, SessionInfo>) => r.closedAt !== undefined && !sessions.has(r.sessionId);
 
   // 子の数の上限に数える子（I5）。動いている子に加え、claude が終わってもペインが残っていて close_child していない子も数える。
   // そのペインで人が claude -r すると動いている子に戻るので、spawn のときに空きとみなすと、起こしたときに上限を超える。
@@ -407,7 +410,7 @@ export function createCore(w: World) {
     const panes = new Set<string>();
     for (const id of me.children) {
       const c = reg.agents[id];
-      if (!c) continue;
+      if (!c || closedWithoutSession(c, sessions)) continue;
       const st = lv(c, sessions, terms).state;
       if (!(isLive(st) || (st === "exited" && c.closedAt === undefined))) continue;
       if (panes.has(c.terminalId)) continue;
@@ -467,16 +470,19 @@ export function createCore(w: World) {
     ].filter(Boolean).join("\n");
   }
 
-  // r の子孫（閉じていない記録）のうち、いまペインがあるものの terminalId。r 自身のペインは含めない
-  function descendantPanes(reg: Registry, r: AgentRecord, present: Set<string>): string[] {
+  // r の子孫（閉じていない記録）のうち、いまペインがあるものの terminalId。r 自身のペインは含めない。
+  // ペインの一覧は osascript なので、候補があるときだけ取る（konaito/specter#7）
+  function descendantPanes(reg: Registry, r: AgentRecord, terms: () => Term[]): string[] {
     const out: string[] = [];
     const seen = new Set<string>([r.sessionId]);
+    let present: Set<string> | undefined;
+    const isPresent = (id: string) => (present ??= new Set(terms().map((t) => t.id))).has(id);
     const walk = (x: AgentRecord) => {
       for (const id of x.children) {
         const c = reg.agents[id];
         if (!c || seen.has(id)) continue;
         seen.add(id);
-        if (c.closedAt === undefined && c.terminalId && c.terminalId !== r.terminalId && present.has(c.terminalId) && !out.includes(c.terminalId)) out.push(c.terminalId);
+        if (c.closedAt === undefined && c.terminalId && c.terminalId !== r.terminalId && !out.includes(c.terminalId) && isPresent(c.terminalId)) out.push(c.terminalId);
         walk(c);
       }
     };
@@ -485,8 +491,6 @@ export function createCore(w: World) {
   }
 
   function spawnChild(self: Self, a: SpawnArgs) {
-    // 分割の AppleScript は起動していない Specter を立ち上げてしまうので、先にペインの一覧で起動を確かめる
-    self.terms();
     const sessions = liveSessions(self);
     const reg0 = store.load();
     const me = reg0.agents[self.rec.sessionId];
@@ -496,7 +500,7 @@ export function createCore(w: World) {
     }
     const liveKids = me.children
       .map((id) => reg0.agents[id])
-      .filter((c): c is AgentRecord => !!c && isLive(lv(c, sessions, self.terms).state));
+      .filter((c): c is AgentRecord => !!c && !closedWithoutSession(c, sessions) && isLive(lv(c, sessions, self.terms).state));
     const slots = slotKids(me, reg0, sessions, self.terms);
     if (slots.kids.length >= MAX_CHILDREN) {
       const idle = slots.idle.length ? `claude が終わってペインが残っている子（${slots.idle.map((c) => c.name).join(", ")}）も、claude -r で戻りうるので数えている。` : "";
@@ -508,7 +512,7 @@ export function createCore(w: World) {
     // こうすると各子が1つの列を持ち、孫はその親の列の中に並ぶ。孫を兄弟より先に作っても、兄弟は孫ごとの列の右に入る。
     const anchor = liveKids.length === 0 ? me : liveKids[liveKids.length - 1];
     const direction: Direction = liveKids.length === 0 ? "down" : "right";
-    const span = descendantPanes(reg0, anchor, new Set(self.terms().map((t) => t.id)));
+    const span = descendantPanes(reg0, anchor, self.terms);
 
     const cwd = a.cwd ?? self.session.cwd;
     if (!existsSync(cwd)) throw new Error(`作業ディレクトリが無い: ${cwd}`);

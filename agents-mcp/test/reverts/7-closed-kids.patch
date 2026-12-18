@@ -1,0 +1,12 @@
+# test: spawn の速さ: close_child した直後
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -400,7 +400,7 @@
+   const lv = (r: AgentRecord, sessions: Map<string, SessionInfo>, terms: () => Term[]) => liveness(r, sessions, paneAlive(terms), w.now());
+   // closedAt があってセッションの無い記録は closed か exited で、どちらも動いておらず上限にも数えない。
+   // ペインの有無（osascript）を聞かずに決まるので、spawn の前に聞かない（konaito/specter#7）
+-  const closedWithoutSession = (r: AgentRecord, sessions: Map<string, SessionInfo>) => r.closedAt !== undefined && !sessions.has(r.sessionId);
++  const closedWithoutSession = (r: AgentRecord, sessions: Map<string, SessionInfo>) => false;
+ 
+   // 子の数の上限に数える子（I5）。動いている子に加え、claude が終わってもペインが残っていて close_child していない子も数える。
+   // そのペインで人が claude -r すると動いている子に戻るので、spawn のときに空きとみなすと、起こしたときに上限を超える。

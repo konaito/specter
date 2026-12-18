@@ -1,0 +1,12 @@
+# test: spawn の速さ: 本物の World の split
+--- a/src/world.ts
++++ b/src/world.ts
+@@ -165,7 +165,7 @@
+     terminals: specterTerminals,
+     findPane: (own, terms) => findPane(own.host, own.pid, terms),
+     permissionMode: (own) => own.host === "grok" ? grokPermissionModeOf(own.pid) : claudePermissionMode(own.pid),
+-    split: (p) => splitIfRunning(p, run),
++    split: (p) => splitWith(p, run),
+     equalize: (id) => osa(equalizeScript(id)) === "true",
+     closeTerminal: (id) => { osa(closeScript(id)); },
+     focus: (id) => { osa(focusScript(id)); },
