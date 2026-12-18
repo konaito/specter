@@ -106,7 +106,8 @@ class Live:
 
     def start_log(self):
         pred = (f'processIdentifier == {self.pid} AND (composedMessage CONTAINS "program status" OR '
-                f'composedMessage CONTAINS "agent indicator" OR composedMessage CONTAINS "agent status file")')
+                f'composedMessage CONTAINS "agent indicator" OR composedMessage CONTAINS "agent status file" OR '
+                f'composedMessage CONTAINS "agent root")')
         self.log_path = os.path.join(self.out, "log.txt")
         self.log_proc = subprocess.Popen(
             ["/usr/bin/log", "stream", "--level", "debug", "--style", "compact", "--predicate", pred],

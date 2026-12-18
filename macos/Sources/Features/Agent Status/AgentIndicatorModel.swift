@@ -57,6 +57,10 @@ final class AgentIndicatorModel: ObservableObject {
             current: input.root?.state,
             previousSince: input.rootActiveSince,
             now: now.timeIntervalSince1970)
+        if input.root?.state != previous {
+            AgentStatusMonitor.logger.debug(
+                "agent root tty=\(self.tty ?? "-", privacy: .public) root=\(self.input.root?.state.rawValue ?? "none", privacy: .public) activeSince=\(self.input.rootActiveSince.map { String(format: "%.3f", $0) } ?? "-", privacy: .public)")
+        }
         recompute()
     }
 
