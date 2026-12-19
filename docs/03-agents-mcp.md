@@ -13,7 +13,7 @@ Specter の中で動く Claude Code または Grok が、子の Claude Code を�
 | 親子関係 | `~/.specter/agents.json` に記録する。Specter は分割の木構造を外に出さないため。Claude Town と ccn に親を伝えるために、子の最初の文の1行目に from 行を付ける |
 | 状態 | `set_status` は `~/.specter/status/<セッションID>.json` に書く。agents.json の `selfStatus`（前の版が書いたもの）とは、時刻の新しいほうを使う |
 | 閉じたペイン | close_child で閉じてから60秒より後に、その記録のペインが一覧に無ければ、id を `~/.specter/gone-terminals` に足し、次からは Specter に聞かない。ペインの id は surface ごとの UUID。閉じた直後は Close Terminal の undo（undo-timeout、既定5秒）で同じ surface が戻りうるので、60秒待つ |
-| 連絡 | 子は `claude --name <名前>` で起動する。親が Claude のとき、その名前が SendMessage の宛先になる。親が Grok のとき、子は最後の返答に結論を書き、親は `inspect_agent` で読む。動いている子への追加の文は送らない |
+| 連絡 | 子は `claude --name <名前>` で起動する。親が Claude のとき、その名前が SendMessage の宛先になる。子は報告せずに止まることがあるので、親は spawn_child の直後に SendMessage の `notify_when_idle: true` で子を購読し、通知が来たら `inspect_agent` で報告・利用上限・API エラーのどれかを見る。購読は1回きりなので、閉じない子は通知のあとと指示を送るときに購読し直す（2026-12-19、API エラーで止まった子2人に親が約2.3時間気づかなかった）。親が Grok のとき、子は最後の返答に結論を書き、親は `inspect_agent` で読む。動いている子への追加の文は送らない |
 | 様子 | Claude のセッション状態（busy・idle）と、会話記録 `~/.claude/projects/*/<セッションID>.jsonl` を読む。Grok の親は、プロセスが生きていれば idle とする |
 
 `~/.claude/sessions/*.json` は Claude Code の内部の形式で、公開された仕様ではない。Claude Code の版が上がると壊れることがある。2.1.319 で動くことを確かめた。
@@ -83,7 +83,7 @@ Ghostty の分割は1ペインずつ半分にする。親が子1と子2を作っ
 | `whoami` | 作業を始める前。名前、役割、系譜、深さと上限、親、兄弟、任された仕事、子の状態、あと何人作れるか、次の子がどこに出るか |
 | `spawn_child` | 子を作るとき。`title`、`task` は必須。`name`、`cwd`、`permission_mode`、`model` は省ける |
 | `list_tree` | ツリー全体を見るとき。`include_closed: true` で閉じた子も出す |
-| `inspect_agent` | 子が止まっていそうなとき。会話記録から、最近の発言、使ったツール、失敗、最後に動いた時刻を読む |
+| `inspect_agent` | 購読した子の idle の通知が来たときと、子が止まっていそうなとき。会話記録から、最近の発言、使ったツール、失敗、最後に動いた時刻を読む |
 | `set_status` | 自分の状態が変わったとき。working、blocked、waiting、done と一言の説明を残す |
 | `close_child` | 子の報告を受けたあと。子の claude を終了してペインを閉じる。孫がいる子は `recursive: true` が要る |
 | `focus_agent` | 人に見てほしいペインを前に出すとき |
