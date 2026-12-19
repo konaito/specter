@@ -16,7 +16,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { PERMISSION_MODES } from "./host.ts";
-import { createCore } from "./core.ts";
+import { createCore, spawnContactLines, WATCH_CHILDREN_RULE } from "./core.ts";
 import { realWorld } from "./world.ts";
 
 const world = realWorld();
@@ -49,6 +49,7 @@ const INSTRUCTIONS_SPECTER = `このセッションは Specter（Ghostty の改�
 - リポジトリを書き換える子には、git worktree で別のブランチと作業ディレクトリを作り、spawn_child の cwd に渡す。データの準備など全員の前提になる仕事は、子を作る前に自分で済ませる。
 - 重い計算（学習など）を同時に2つ以上走らせない。
 - 作業を分ける前に whoami で自分の深さと子の数の上限を確かめる。子への追加の指示と子からの報告は SendMessage で行い、宛先は spawn_child が返す名前を使う。子の様子は list_tree と inspect_agent で見る。
+- ${WATCH_CHILDREN_RULE}
 - 子から終わりの報告を受け取り、中身を確かめたら、その返答の中で close_child で閉じる。手直しに使うかもしれないという理由で開けたままにしない。手直しが要るときは、成果物のパスと直す点を task に書いて新しい子を作る。`;
 
 const INSTRUCTIONS_GROK = `このセッションは Specter（Ghostty の改名版ターミナル）の中で動く Grok です。
@@ -91,7 +92,7 @@ if (IN_SPECTER) {
     title: "子エージェントを分割ペインに起動する",
     description: grok
       ? "Specter の分割ペインに子の Claude Code を起動する。最初の子は自分の下、2人目以降は直前の子の右に並ぶ。子は task を最初の依頼として受け取ってすぐ動き出す。報告は inspect_agent で子の最後の返答を読む。追加の指示は新しい子に出す。自分のプロジェクトの外の依頼は、そのプロジェクトのディレクトリを cwd にして子に任せる。"
-      : "Specter の分割ペインに子の Claude Code を起動する。最初の子は自分の下、2人目以降は直前の子の右に並ぶ。子は task を最初の依頼として受け取ってすぐ動き出す。返り値の名前が子の SendMessage の宛先。子は終わると SendMessage で報告してくる。互いに独立した仕事だけを分けること。自分のプロジェクトの外の依頼は、そのプロジェクトのディレクトリを cwd にして子に任せる（既存のセッションへ SendMessage で渡さない）。",
+      : "Specter の分割ペインに子の Claude Code を起動する。最初の子は自分の下、2人目以降は直前の子の右に並ぶ。子は task を最初の依頼として受け取ってすぐ動き出す。返り値の名前が子の SendMessage の宛先。子は終わると SendMessage で報告するが、報告せずに止まることもあるので、作った直後に SendMessage の notify_when_idle: true で購読する（返り値の案内に従う）。互いに独立した仕事だけを分けること。自分のプロジェクトの外の依頼は、そのプロジェクトのディレクトリを cwd にして子に任せる（既存のセッションへ SendMessage で渡さない）。",
     inputSchema: {
       title: z.string().min(1).max(80).describe("子の仕事の短い見出し（ツリー表示に使う）"),
       task: z.string().min(1).describe("子への依頼文。子はこの会話を知らないので、目的・対象のファイル・終わりの条件・報告してほしい内容を全部書く"),
@@ -117,9 +118,7 @@ if (IN_SPECTER) {
       `- 深さ: ${rec.depth} / 上限 ${MAX_DEPTH}`,
       `- 権限モード: ${rec.permissionMode}`,
       `- 起動: ${started ? "セッションの開始を確認した" : "まだセッションが見えない（list_tree で確かめて）"}`,
-      self.session.host === "grok"
-        ? `- 報告: 子は最後の返答に結論を書く。inspect_agent で「${rec.name}」を読む。読み終わったら close_child で閉じる。追加の指示は新しい子に出す。`
-        : `- 宛先: SendMessage の to に "${rec.name}" を入れれば追加の指示を送れる。終わったら子から報告が届く。報告を確かめたら、すぐ close_child で閉じる。`,
+      ...spawnContactLines(rec.name, self.session.host),
       `- 様子: inspect_agent で会話記録の最新部分を読める。`,
     ].filter(Boolean).join("\n");
   }));
