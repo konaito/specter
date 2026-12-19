@@ -59,6 +59,8 @@ pub const StreamHandler = struct {
     /// and XTCHECKSUM may change how it's calculated.
     xt_checksum_report: bool,
 
+    agent_status_indicator: bool = true,
+
     //---------------------------------------------------------------
     // Internal state
 
@@ -93,6 +95,9 @@ pub const StreamHandler = struct {
     /// this to determine if we need to default the window title.
     seen_title: bool = false,
 
+    /// Read by the apprt under the renderer state mutex.
+    program_status: termio.ProgramStatus = .{},
+
     pub const Stream = terminal.Stream(StreamHandler);
 
     /// True if we have tmux control mode built in.
@@ -103,6 +108,7 @@ pub const StreamHandler = struct {
         self.dcs.deinit();
         self.kittyClipboardWriteAbort();
         self.kitty_clipboard_grants.deinit(self.alloc);
+        self.program_status.deinit(self.alloc);
         if (comptime tmux_enabled) tmux: {
             const viewer = self.tmux_viewer orelse break :tmux;
             viewer.deinit();
@@ -125,6 +131,7 @@ pub const StreamHandler = struct {
         self.clipboard_write_limit = config.clipboard_write_limit;
         self.enquiry_response = config.enquiry_response;
         self.xt_checksum_report = config.xt_checksum_report;
+        self.agent_status_indicator = config.agent_status_indicator;
         self.terminal.setDefaultCursorStyle(config.cursor_style);
         self.terminal.setDefaultCursorBlink(config.cursor_blink);
         self.terminal.setDefaultXtChecksum(config.xt_checksum_extension);
@@ -379,13 +386,13 @@ pub const StreamHandler = struct {
             .apc_put => self.apc.feed(self.alloc, value),
             .apc_put_slice => self.apc.feedSlice(self.alloc, value.bytes),
             .kitty_clipboard => try self.kittyClipboard(value),
+            .program_status => self.programStatus(value),
 
             // Unimplemented
             .title_push,
             .title_pop,
             .kitty_dnd,
             .osc_unknown,
-            .program_status,
             => {},
         }
     }
@@ -942,6 +949,8 @@ pub const StreamHandler = struct {
 
         // Clear the progress bar
         self.progressReport(.{ .state = .remove });
+
+        if (self.program_status.clearAll(self.alloc)) self.programStatusChanged();
     }
 
     /// Record a Kitty clipboard protocol session grant so future
@@ -1493,11 +1502,14 @@ pub const StreamHandler = struct {
                 self.surfaceMessageWriter(.{ .stop_command = code });
             },
 
+            .fresh_line_new_prompt => {
+                if (self.program_status.clearActive(self.alloc)) self.programStatusChanged();
+            },
+
             // Handled by Terminal, no special handling by us
             .end_prompt_start_input,
             .end_prompt_start_input_terminate_eol,
             .fresh_line,
-            .fresh_line_new_prompt,
             .new_command,
             .prompt_start,
             => {},
@@ -1946,6 +1958,36 @@ pub const StreamHandler = struct {
     /// Display a GUI progress report.
     fn progressReport(self: *StreamHandler, report: terminal.osc.Command.ProgressReport) void {
         self.surfaceMessageWriter(.{ .progress_report = report });
+    }
+
+    fn programStatus(self: *StreamHandler, cmd: terminal.osc.Command.ProgramStatus) void {
+        if (!self.agent_status_indicator) return;
+        switch (cmd) {
+            .query => |terminator| switch (terminator) {
+                inline else => |t| self.messageWriter(.{
+                    .write_stable = "\x1b]7501;" ++
+                        terminal.osc.program_status.query_reply ++
+                        comptime t.string(),
+                }),
+            },
+            .report => |report| {
+                const kind = report.readOption(.kind);
+                log.info("program status state={s} kind={s} id={s}", .{
+                    @tagName(report.state),
+                    if (kind) |k| @tagName(k) else "",
+                    report.readOption(.id) orelse "",
+                });
+                const changed = self.program_status.apply(self.alloc, report) catch |err| {
+                    log.warn("error applying program status err={}", .{err});
+                    return;
+                };
+                if (changed) self.programStatusChanged();
+            },
+        }
+    }
+
+    fn programStatusChanged(self: *StreamHandler) void {
+        self.surfaceMessageWriter(.program_status_changed);
     }
 };
 

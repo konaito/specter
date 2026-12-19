@@ -728,6 +728,14 @@ extension Ghostty {
             _ = ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8)))
             return v
         }
+
+        var agentStatusIndicator: Bool {
+            guard let config = self.config else { return true }
+            var v = true
+            let key = "agent-status-indicator"
+            _ = ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8)))
+            return v
+        }
     }
 }
 

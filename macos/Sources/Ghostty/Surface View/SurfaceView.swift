@@ -73,15 +73,7 @@ extension Ghostty {
                 .ghosttySurfaceView(surfaceView)
 
                 // Progress report
-                if let progressReport = surfaceView.progressReport, progressReport.state != .remove {
-                    VStack(spacing: 0) {
-                        SurfaceProgressBar(report: progressReport)
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                }
+                SurfaceProgressReportOverlay(model: surfaceView.agentIndicator, surfaceView: surfaceView)
 
                 // Readonly indicator badge
                 if surfaceView.readonly {
@@ -160,6 +152,9 @@ extension Ghostty {
                             .opacity(overlayOpacity)
                     }
                 }
+
+                // Above the unfocused-split dimming so the agent color of every split stays readable.
+                SurfaceAgentIndicatorOverlay(model: surfaceView.agentIndicator, surfaceView: surfaceView)
 
                 // Grab handle for dragging the window. We want this to appear at the very
                 // top Z-index os it isn't faded by the unfocused overlay.

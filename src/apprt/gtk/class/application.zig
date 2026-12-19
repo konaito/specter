@@ -819,6 +819,7 @@ pub const Application = extern struct {
             .undo,
             .redo,
             .new_split_root,
+            .program_status_changed,
             => {
                 log.warn("unimplemented action={}", .{action});
                 return false;

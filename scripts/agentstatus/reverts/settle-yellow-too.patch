@@ -1,0 +1,12 @@
+# test: onlyAttentionSkipsTheSettleDelay
+--- a/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:36:33
++++ b/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:36:33
+@@ -245,7 +245,7 @@
+     }
+ 
+     static func appliesImmediately(_ next: AgentIndicator?) -> Bool {
+-        next?.phase == .attention
++        next != nil
+     }
+ 
+     static func label(_ indicator: AgentIndicator?, input: AgentIndicatorInput) -> String {

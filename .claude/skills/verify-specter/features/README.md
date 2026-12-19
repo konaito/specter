@@ -29,7 +29,8 @@
 - [分割の等分](./split-equalize.md): new_split・閉じた後の等分（SplitTree）
 - [全高の列を足す ctrl+d](./new-split-root.md): new_split_root
 - [AppleScript の split のフォーカス](./script-split-focus.md): spawn_child の split で新しいペインにフォーカスを移さない（窓が要る、試験用 bundle）
+- [進捗バーのエージェントの状態](./agent-status.md): OSC 7501 と状態ファイルから、ペインの上端のバーに Claude Code の状態を色と動きで出す（単体テストと逆パッチは run.sh、見た目は試験用 bundle）
 
 ## この台本で確かめられないもの
 
-本物の spawn_child・close_child（ペインが開く、閉じる）、幅が実際にそろうか、ctrl+d を押したときの見た目、アプリのビルドと .app の中身（build-specter.sh）。どれも窓を開くか、重いビルドが要る。
+本物の spawn_child・close_child（ペインが開く、閉じる）、幅が実際にそろうか、ctrl+d を押したときの見た目、アプリのビルドと .app の中身（build-specter.sh）、エージェントの状態のバーの見た目とホバーの詳細。どれも窓を開くか、重いビルドが要る。

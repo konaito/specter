@@ -1,0 +1,14 @@
+# test: anyMissingConditionKeepsGreenOff|aLateCloseCheckDoesNotRefreshAnOldMainState
+--- a/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:49:34
++++ b/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:49:35
+@@ -109,9 +109,8 @@
+     static let settleDelay: TimeInterval = 0.3
+ 
+     static func isFresh(_ file: AgentStatusFile, rootActiveSince: Double?) -> Bool {
+-        guard let mainUpdatedAt = file.mainUpdatedAt else { return false }
+         guard let rootActiveSince else { return true }
+-        return mainUpdatedAt > rootActiveSince
++        return file.updatedAt > rootActiveSince
+     }
+ 
+     static func nextRootActiveSince(

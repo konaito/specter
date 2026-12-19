@@ -23,6 +23,7 @@ Preconditions:
 - worktree でビルドした .app がある。Swift だけを直したときの省き方は scripts/test_bundle.sh の先頭に書いた。
 - 台本を走らせるプロセス（Specter のペインの bun）に、アクセシビリティとオートメーション（Specter から試験用 app）の許可がある。初めての bundle では許可ダイアログが本人の画面に出るので、走らせる前に親か本人に伝える。
 - 試験用 app の最初の窓に、タブが2つ以上ある（場面 c）。前の試験の窓が復元されていれば足りる。無いときは、本人がいないときに `perform action "new_tab"` か ⌘T で作る。new tab は試験用 app を前面に出すので、本人の作業中には作らない。
+  - 2026-12-19 に試験用 app の署名を ad-hoc から Developer ID に変えたとき、保存された窓は引き継がれなかった（AppKit のログが `hasPersistentStateToRestore=0`）。そのとき作り直したのは窓1つとペイン3枚だけで、タブは1つしかない。この場面を流す前に、本人に試験用 app で ⌘T を1回押してもらう
 
 手順:
 

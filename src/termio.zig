@@ -24,6 +24,8 @@ pub const backend = @import("termio/backend.zig");
 pub const mailbox = @import("termio/mailbox.zig");
 pub const Exec = @import("termio/Exec.zig");
 pub const Options = @import("termio/Options.zig");
+pub const program_status = @import("termio/program_status.zig");
+pub const ProgramStatus = program_status.ProgramStatus;
 pub const Termio = @import("termio/Termio.zig");
 pub const Thread = @import("termio/Thread.zig");
 pub const Backend = backend.Backend;
@@ -36,4 +38,5 @@ test {
     @import("std").testing.refAllDecls(@This());
 
     _ = @import("termio/shell_integration.zig");
+    _ = program_status;
 }

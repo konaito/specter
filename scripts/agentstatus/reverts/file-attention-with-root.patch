@@ -1,0 +1,12 @@
+# test: fileAttentionIsIgnoredWhenThe7501RootExists
+--- a/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:36:33
++++ b/macos/Sources/Features/Agent Status/AgentIndicator.swift	2026-12-19 01:36:33
+@@ -196,7 +196,7 @@
+         if root?.state == .blocked {
+             return AgentIndicator(phase: .attention)
+         }
+-        if root == nil, let f = usable, f.attention == .required {
++        if let f = usable, f.attention == .required {
+             return AgentIndicator(phase: .attention)
+         }
+ 

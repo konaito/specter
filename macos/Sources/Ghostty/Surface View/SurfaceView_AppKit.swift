@@ -393,6 +393,7 @@ extension Ghostty {
                 return
             }
             self.surfaceModel = Ghostty.Surface(cSurface: surface)
+            agentIndicator.setEnabled(derivedConfig.agentStatusIndicator, tty: { [weak self] in self?.surfaceModel?.ttyName })
 
             // Setup our tracking area so we get mouse moved events
             updateTrackingAreas()
@@ -788,6 +789,7 @@ extension Ghostty {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.derivedConfig = DerivedConfig(config)
+                self.agentIndicator.setEnabled(self.derivedConfig.agentStatusIndicator, tty: { [weak self] in self?.surfaceModel?.ttyName })
 
                 // If the cached OSC 11 background color disagrees with the new
                 // config-derived background, drop it so window chrome follows
@@ -1865,6 +1867,7 @@ extension Ghostty {
             let windowTitleFontFamily: String?
             let windowAppearance: NSAppearance?
             let scrollbar: Ghostty.Config.Scrollbar
+            let agentStatusIndicator: Bool
 
             init() {
                 self.backgroundColor = Color(NSColor.windowBackgroundColor)
@@ -1874,6 +1877,7 @@ extension Ghostty {
                 self.windowTitleFontFamily = nil
                 self.windowAppearance = nil
                 self.scrollbar = .system
+                self.agentStatusIndicator = true
             }
 
             init(_ config: Ghostty.Config) {
@@ -1884,6 +1888,7 @@ extension Ghostty {
                 self.windowTitleFontFamily = config.windowTitleFontFamily
                 self.windowAppearance = .init(ghosttyConfig: config)
                 self.scrollbar = config.scrollbar
+                self.agentStatusIndicator = config.agentStatusIndicator
             }
         }
 
