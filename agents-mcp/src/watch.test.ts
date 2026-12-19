@@ -26,3 +26,14 @@ test("子の system prompt に、自分が作った子を購読する決まり�
   }
   expect(WATCH_CHILDREN_RULE).toContain("notify_when_idle: true");
 });
+
+test("idle の子は購読し直さない: いま購読するとすぐ通知が来るので、busy のときだけ購読し直す", () => {
+  const got = spawnContactLines("kid.1", "claude").join("\n");
+  for (const text of [got, WATCH_CHILDREN_RULE]) {
+    expect(text).toContain("busy");
+    expect(text).toContain("idle のまま");
+    expect(text).toContain("すぐ通知が来る");
+    expect(text).toContain("購読しない");
+    expect(text).not.toContain("閉じない子は");
+  }
+});

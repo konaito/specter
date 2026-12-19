@@ -168,7 +168,7 @@ function ago(ms: number | undefined, now: number): string {
   return `${(s / 3600).toFixed(1)}時間前`;
 }
 
-export const WATCH_CHILDREN_RULE = "子は報告せずに止まることがある（API エラー、利用上限）。spawn_child の直後に SendMessage(to=<子の名前>, notify_when_idle: true) で購読する。購読は1回きりなので、閉じない子は通知（期限切れの知らせも含む）を受けたあとに購読し直す。子に指示を送るときは message と notify_when_idle: true を同じ呼び出しで渡す。通知が来たら inspect_agent で、報告・利用上限・API エラーのどれかを見る。利用上限なら close_child で閉じて新しい子を立て、API エラーなら同じ子に SendMessage で続けさせる。";
+export const WATCH_CHILDREN_RULE = "子は報告せずに止まることがある（API エラー、利用上限）。spawn_child の直後に SendMessage(to=<子の名前>, notify_when_idle: true) で購読する。購読は1回きりなので、通知（期限切れの知らせも含む）を受けたら inspect_agent で子を見る。子が動いて（busy）いれば購読し直す。子が idle のまま何かを待っているなら、いま購読するとすぐ通知が来るので購読しない。子に指示を送るときは message と notify_when_idle: true を同じ呼び出しで渡す。通知が来たら inspect_agent で、報告・利用上限・API エラーのどれかを見る。利用上限なら close_child で閉じて新しい子を立て、API エラーなら同じ子に SendMessage で続けさせる。";
 
 export function spawnContactLines(name: string, parentHost: HostKind): string[] {
   if (parentHost === "grok") return [`- 報告: 子は最後の返答に結論を書く。inspect_agent で「${name}」を読む。読み終わったら close_child で閉じる。追加の指示は新しい子に出す。`];
@@ -176,7 +176,7 @@ export function spawnContactLines(name: string, parentHost: HostKind): string[] 
     `- 宛先: SendMessage の to に "${name}" を入れる。`,
     `- 見張り: 子は報告せずに止まることがある（API エラー、利用上限）。いますぐ SendMessage(to="${name}", notify_when_idle: true) で購読する。子が次に idle になるか終わると、[Cross-session idle notice] が1回届く。`,
     `- 通知が来たら: inspect_agent で「${name}」を読み、報告・利用上限・API エラーのどれかを見る。報告なら中身を確かめて、すぐ close_child で閉じる。利用上限なら close_child で閉じ、進んだところを task に書いて新しい子を立てる。API エラーなら同じ子に SendMessage で続けさせる。`,
-    `- 購読し直す: 購読は1回きり。閉じない子は、通知（期限切れの知らせも含む）を受けたあとに購読し直す。子に指示を送るときは message と notify_when_idle: true を同じ呼び出しで渡す。`,
+    `- 購読し直す: 購読は1回きり。通知（期限切れの知らせも含む）を受けたら inspect_agent で子を見る。子が動いて（busy）いれば購読し直す。子が idle のまま何かを待っているなら、いま購読するとすぐ通知が来るので購読しない。子に指示を送るときは message と notify_when_idle: true を同じ呼び出しで渡す。`,
   ];
 }
 
