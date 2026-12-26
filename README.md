@@ -35,7 +35,7 @@ When a parent receives a child's final report and has checked it, it calls `clos
 
 ### State is shown on the pane, and never green unless it was confirmed
 
-The bar at the top of each pane shows the state of the Claude Code in that pane by color. It shows whether the agent is running, whether it is waiting for the human, and whether the pane can be closed. Green, "OK to close", appears only when every condition was confirmed. If any condition is missing, the bar is gray, "cannot tell", and keeps the missing conditions as the reason. Showing whether a pane can be closed needs state files written by a hook that is outside this repository.
+The bar at the top of each pane shows the state of the Claude Code in that pane by color. It shows whether the agent is running, whether it is waiting for the human, and whether the pane can be closed. Green, "OK to close", appears only when every condition was confirmed. Even when the verdict that the pane can be closed has arrived, if any other condition is missing the bar is not green. It is gray, "cannot tell", and keeps the missing conditions as the reason. Showing whether a pane can be closed needs state files written by a hook that is outside this repository.
 
 ### A scripted split does not move focus
 
@@ -74,7 +74,7 @@ This is how a child starts.
 - When the parent calls `spawn_child`, the MCP server splits a pane with the AppleScript `split` command and runs `claude --name <name> --session-id <id> --permission-mode <mode>` in it.
 - The child gets an added system prompt with its parent's name, its lineage, its depth, and how to report.
 - The child receives `task` as its first request and starts working right away.
-- Parent and child talk through Claude Code's SendMessage. The child's name is the address.
+- Parent and child talk through Claude Code's cross-session SendMessage. The child's name is the address. Whether SendMessage is available depends on the Claude Code version and its settings. It is not verified outside the author's environment.
 - The child inherits the parent's permission mode unless one is given.
 - The child's name is `<parent name>.<number>` unless one is given.
 
@@ -117,15 +117,15 @@ Upstream v1.4.0 parses OSC 7501 (Program Status Protocol), but the app does noth
 - It shows the state by color and motion in the bar at the top of each pane (2 pt high).
 - It reads the state files in `~/.local/state/specter/agent-status/`.
 
-Claude Code reports its own state with OSC 7501. These three appear without any hook configuration.
+Claude Code reports its own state with OSC 7501. Without any hook configuration, Specter shows the reported state as follows.
 
-| Bar | Meaning |
+| Reported state | Bar |
 |---|---|
-| Blue, moving side to side | Running |
-| Yellow, still | Waiting for the human, for example for a permission or an answer to a question |
-| Gray, still | An error occurred |
+| working | Blue, moving side to side |
+| blocked: waiting for the human, for example for a permission or an answer to a question | Yellow, still |
+| error | Gray, still |
 
-Nothing is shown while the agent is idle. A pane with no state information shows OSC 9;4 progress as in upstream. When a new prompt (OSC 133 A) appears or the process exits, the working and blocked records are cleared.
+With a real Claude Code, blue and yellow are the ones that were seen (2.1.352). Nothing is shown for idle and done. A pane with no state information shows OSC 9;4 progress as in upstream. When a new prompt (OSC 133 A) appears or the process exits, the working and blocked records are cleared.
 
 Setting `agent-status-indicator = false` turns off this display and the reply to the query. The default is `true`.
 
@@ -260,7 +260,7 @@ The details are in [docs/07-update.md](docs/07-update.md).
 - Some things are not renamed. The executable is `Specter.app/Contents/MacOS/ghostty`, `TERM_PROGRAM` is `ghostty`, and `+version` prints `Ghostty`. macOS permission prompts say "within Ghostty".
 - Some identifiers still have the same name as in the official Ghostty, for example the pasteboard used for selections. Whether they mix when both apps are used at the same time is not verified.
 - specter-agents reads formats that Claude Code does not publish: `~/.claude/sessions/<pid>.json` and the transcripts under `~/.claude/projects/`. It can stop working when Claude Code is updated.
-- The Claude Code versions that were checked are as follows. Starting a child with `spawn_child`: 2.1.358 (2026-12-27). Reading the session files: 2.1.319. The OSC 7501 state display: 2.1.352.
+- The Claude Code versions that were checked are as follows. Starting a child, reading the session files and reading the transcripts: 2.1.358 (2026-12-27). The OSC 7501 state display: 2.1.352.
 - Children and grandchildren each run as a separate Claude Code. The usage limit applies to the whole account, so the more children you create, the sooner you reach it.
 - Anything other than macOS is not verified. specter-agents uses AppleScript, so it only works on macOS.
 
