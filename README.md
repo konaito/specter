@@ -57,7 +57,7 @@ The integration has two parts: what works with this repository alone, and what n
 
 #### specter-agents
 
-An MCP server in [agents-mcp/](agents-mcp/) that runs on bun. It gives the following 7 tools to a Claude Code running inside Specter. It gives no tools to a session outside Specter.
+An MCP server in [agents-mcp/](agents-mcp/) that runs on bun. It gives the following 7 tools to a Claude Code running inside Specter. It gives no tools to a session outside Specter. It tells inside from outside by the environment variables `GHOSTTY_BIN_DIR` and `__CFBundleIdentifier`.
 
 | Tool | What it does |
 |---|---|

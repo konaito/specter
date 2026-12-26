@@ -57,7 +57,7 @@ bundle IDと設定の置き場を本家と分けてあり、公式のGhosttyと�
 
 #### specter-agents
 
-[agents-mcp/](agents-mcp/)にあるMCPサーバーで、bunで動く。Specterの中で動くClaude Codeに、次の7つのツールを出す。Specterの外のセッションには、ツールを1つも出さない。
+[agents-mcp/](agents-mcp/)にあるMCPサーバーで、bunで動く。Specterの中で動くClaude Codeに、次の7つのツールを出す。Specterの外のセッションには、ツールを1つも出さない。中か外かは、環境変数の`GHOSTTY_BIN_DIR`と`__CFBundleIdentifier`で見分ける。
 
 | ツール | すること |
 |---|---|
