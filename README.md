@@ -27,7 +27,7 @@ Each agent calls `whoami` to check its name, its depth, its parent, the state of
 
 ### The tree is kept shallow
 
-The depth limit is 2. A session opened by the human is depth 0, a child is 1, and a grandchild is 2. A grandchild cannot create children. One agent can have up to 4 children at a time. Both limits can be changed with environment variables.
+The depth limit is 2. A session opened by the human is depth 0, a child is 1, and a grandchild is 2. A grandchild cannot create children. One agent can have up to 4 children at a time. The limits exist because with too many children and grandchildren, the human loses the will to watch them. Both limits can be changed with environment variables.
 
 ### A finished child is closed
 
