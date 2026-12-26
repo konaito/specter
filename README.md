@@ -19,7 +19,7 @@ A parent Claude Code does not create a child as a subagent inside its own proces
 
 ### Pane placement is fixed
 
-The first child appears below the parent's pane. Each later child appears to the right of the previous child. Grandchildren follow the same rule and stay inside their own parent's column. The layout comes out the same whether a grandchild is created before or after its parent's siblings.
+The first child appears below the parent's pane. Each later child appears to the right of the previous child. Grandchildren follow the same rule and stay inside their own parent's column. The layout comes out the same whether a grandchild is created before or after its parent's siblings. The reason is that when a grandchild was created before its parent's siblings, it did not end up in its parent's column and stayed across the full width of the bottom row.
 
 ### An agent can check where it is
 
@@ -31,11 +31,11 @@ The depth limit is 2. A session opened by the human is depth 0, a child is 1, an
 
 ### A finished child is closed
 
-When a parent receives a child's final report and has checked it, it calls `close_child` in that same reply. If rework is needed, it creates a new child and gives it the location of the output and what to fix. A child whose Claude Code has exited but whose pane is still open counts toward the child limit.
+When a parent receives a child's final report and has checked it, it calls `close_child` in that same reply. If rework is needed, it creates a new child and gives it the location of the output and what to fix. Rework is not continued in the same child because the quality of the answers drops as a conversation gets longer. Chroma's report "[Context Rot](https://www.trychroma.com/research/context-rot)" (July 2025) found that model performance degrades as the input gets longer. A child whose Claude Code has exited but whose pane is still open counts toward the child limit.
 
 ### State is shown on the pane, and never green unless it was confirmed
 
-The bar at the top of each pane shows the state of the Claude Code in that pane by color. It shows whether the agent is running, whether it is waiting for the human, and whether the pane can be closed. Green, "OK to close", appears only when every condition was confirmed. Even when the verdict that the pane can be closed has arrived, if any other condition is missing the bar is not green. It is gray, "cannot tell", and keeps the missing conditions as the reason. Showing whether a pane can be closed needs state files written by a hook that is outside this repository.
+The bar at the top of each pane shows the state of the Claude Code in that pane by color. It shows whether the agent is running, whether it is waiting for the human, and whether the pane can be closed. Green, "OK to close", appears only when every condition was confirmed. Even when the verdict that the pane can be closed has arrived, if any other condition is missing the bar is not green. It is gray, "cannot tell", and keeps the missing conditions as the reason. The reason is to know correctly which panes can be closed when several sessions run at the same time. Getting the judgment right takes priority over how the bar looks. Showing whether a pane can be closed needs state files written by a hook that is outside this repository.
 
 ### A scripted split does not move focus
 
@@ -43,7 +43,7 @@ A pane created by the AppleScript `split` command does not take focus. The reaso
 
 ### An update does not restart a running Specter
 
-`specter update` replaces the app but does not restart a running Specter. The new version runs the next time Specter is opened.
+`specter update` replaces the app but does not restart a running Specter. The reason is that a restart would end every Claude Code session running inside it. The new version runs the next time Specter is opened.
 
 ### Specter can be used next to upstream Ghostty
 
@@ -68,6 +68,8 @@ An MCP server in [agents-mcp/](agents-mcp/) that runs on bun. It gives the follo
 | `set_status` | Leaves the agent's own state (working, blocked, waiting, done) and a short note in the tree |
 | `close_child` | Ends a child's Claude Code and closes its pane. A child that has its own children is refused unless `recursive: true` is given |
 | `focus_agent` | Moves focus to the pane of the given agent |
+
+The inside/outside check looks only at the environment variables. If another terminal app inherits them from a Specter pane, a Claude Code inside that app gets the tools too. When a tool is called, the MCP server compares the ttys of that Claude Code process and its ancestors with the ttys of Specter's panes. If none is the same, the call returns an error saying it is not a Specter terminal. If an ancestor has the same tty, the session is treated as a session of the pane with that tty. This is how the code reads. How it behaves with another terminal app is not verified.
 
 This is how a child starts.
 
