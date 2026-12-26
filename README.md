@@ -169,21 +169,23 @@ Part of the rules for when to split work into children and how to watch them is 
 
 At 37e41af12 on main, `git diff --stat v1.4.0` reports 194 files: 137 added, 42 modified and 15 deleted.
 
-| Change | What | Main location |
+| Change | What | Main files |
 |---|---|---|
-| Name and bundle ID | The display name and the menu text are Specter. The bundle ID is `jp.fybe.specter`, the Debug build is `jp.fybe.specter.debug`, and the Dock tile is `jp.fybe.specter-dock-tile` | `macos/Ghostty.xcodeproj/project.pbxproj`, `macos/Sources/App/MainMenu.xib`, `src/build_config.zig` |
+| Name and bundle ID | The display name and the menu text are Specter. The bundle ID is `jp.fybe.specter`, the Debug build is `jp.fybe.specter.debug`, and the Dock tile is `jp.fybe.specter-dock-tile` | `project.pbxproj`, `MainMenu.xib`, `src/build_config.zig` |
 | Configuration location | The configuration file is `~/.config/specter/config.ghostty` and themes are in `~/.config/specter/themes`. The location under `~/Library/Application Support` is also separate because it follows the bundle ID | `src/config/file_load.zig`, `src/config/theme.zig` |
 | Crash record location | `ghostty/` under the XDG directories is now `specter/` | `src/crash/` |
-| Automatic updates | The Sparkle update check is not started and no feed URL is returned. The Check for Updates... menu item is still there | `macos/Sources/App/AppDelegate.swift`, `macos/Sources/Features/Update/UpdateDelegate.swift` |
+| Automatic updates | The Sparkle update check is not started and no feed URL is returned. The Check for Updates... menu item is still there | `AppDelegate.swift`, `UpdateDelegate.swift` |
 | Icon | The upstream icon with its colors inverted | `macos/Specter.icns`, `scripts/make-icon.sh` |
-| `new_split_root` | A new action that adds a full-height or full-width pane at an edge of the whole split tree of the tab. By default `ctrl+d` is bound to `new_split_root:right` | `src/input/Binding.zig`, `src/config/Config.zig`, `macos/Sources/Features/Splits/SplitTree.swift` |
-| Equalized splits | After a pane is split and after a pane is closed, the panes lined up in the same direction are made equal | `macos/Sources/Features/Splits/SplitTree.swift`, `macos/Sources/Features/Terminal/BaseTerminalController.swift` |
-| AppleScript | `split` has a `spanning` parameter, and a scripted `split` does not move focus | `macos/Ghostty.sdef`, `macos/Sources/Features/AppleScript/ScriptTerminal.swift` |
+| `new_split_root` | A new action that adds a full-height or full-width pane at an edge of the whole split tree of the tab. By default `ctrl+d` is bound to `new_split_root:right` | `src/input/Binding.zig`, `src/config/Config.zig`, `SplitTree.swift` |
+| Equalized splits | After a pane is split and after a pane is closed, the panes lined up in the same direction are made equal | `SplitTree.swift`, `BaseTerminalController.swift` |
+| AppleScript | `split` has a `spanning` parameter, and a scripted `split` does not move focus | `macos/Ghostty.sdef`, `ScriptTerminal.swift` |
 | OSC 7501 and state display | The reply to the query, the stored records, a C API to read the records, the bar, and the `agent-status-indicator` option | `src/termio/program_status.zig`, `src/termio/stream_handler.zig`, `include/ghostty.h`, `macos/Sources/Features/Agent Status/` |
 | specter-agents | An MCP server that starts child Claude Code sessions in split panes | `agents-mcp/` |
 | Build and update tools | `build-specter.sh`, which builds, renames, swaps the icon and signs, and `scripts/specter`, which brings the app and the MCP server to main | `build-specter.sh`, `scripts/` |
 | GitHub Actions | The 15 files in upstream's `.github/workflows` were deleted, because they assume upstream's secrets and release destinations | `.github/workflows/` |
 | Documents and verification | Specter's documents, the issue and PR rules in AGENTS.md, tests and verification scripts | `docs/`, `AGENTS.md`, `macos/Tests/`, `.claude/skills/verify-specter/` |
+
+In the right column, Swift files and the like under `macos/` are given by file name only. Each name is unique in the tree.
 
 `new_split_root`, equalized splits, the state bar and the AppleScript changes are implemented only in the macOS app.
 

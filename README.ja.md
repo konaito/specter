@@ -169,21 +169,23 @@ Claude Codeのターンが終わると通知が出て、通知をクリックす
 
 mainの37e41af12の時点で、`git diff --stat v1.4.0`は194ファイルの差を出す。追加が137、変更が42、削除が15である。
 
-| 変えた点 | 中身 | 主な場所 |
+| 変えた点 | 中身 | 主なファイル |
 |---|---|---|
-| 名前とbundle ID | 表示名とメニューの文言をSpecterにした。bundle IDは`jp.fybe.specter`、Debug版は`jp.fybe.specter.debug`、Dockタイルは`jp.fybe.specter-dock-tile` | `macos/Ghostty.xcodeproj/project.pbxproj`、`macos/Sources/App/MainMenu.xib`、`src/build_config.zig` |
+| 名前とbundle ID | 表示名とメニューの文言をSpecterにした。bundle IDは`jp.fybe.specter`、Debug版は`jp.fybe.specter.debug`、Dockタイルは`jp.fybe.specter-dock-tile` | `project.pbxproj`、`MainMenu.xib`、`src/build_config.zig` |
 | 設定の置き場 | 設定ファイルは`~/.config/specter/config.ghostty`、テーマは`~/.config/specter/themes`。`~/Library/Application Support`の下の置き場もbundle IDで分かれる | `src/config/file_load.zig`、`src/config/theme.zig` |
 | クラッシュの記録の置き場 | XDGの下の`ghostty/`を`specter/`にした | `src/crash/` |
-| 自動更新 | Sparkleの更新の確認を起動せず、配布先のURLも返さない。メニューのCheck for Updates...は残っている | `macos/Sources/App/AppDelegate.swift`、`macos/Sources/Features/Update/UpdateDelegate.swift` |
+| 自動更新 | Sparkleの更新の確認を起動せず、配布先のURLも返さない。メニューのCheck for Updates...は残っている | `AppDelegate.swift`、`UpdateDelegate.swift` |
 | アイコン | 本家のアイコンの色を反転した | `macos/Specter.icns`、`scripts/make-icon.sh` |
-| `new_split_root` | タブの分割全体の端に、全高か全幅のペインを足すアクションを足した。既定で`ctrl+d`に`new_split_root:right`を割り当てた | `src/input/Binding.zig`、`src/config/Config.zig`、`macos/Sources/Features/Splits/SplitTree.swift` |
-| 分割の等分 | ペインを分割したあとと閉じたあとに、同じ向きに並んだペインを等分する | `macos/Sources/Features/Splits/SplitTree.swift`、`macos/Sources/Features/Terminal/BaseTerminalController.swift` |
-| AppleScript | `split`に`spanning`を足し、スクリプトの`split`ではフォーカスを移さない | `macos/Ghostty.sdef`、`macos/Sources/Features/AppleScript/ScriptTerminal.swift` |
+| `new_split_root` | タブの分割全体の端に、全高か全幅のペインを足すアクションを足した。既定で`ctrl+d`に`new_split_root:right`を割り当てた | `src/input/Binding.zig`、`src/config/Config.zig`、`SplitTree.swift` |
+| 分割の等分 | ペインを分割したあとと閉じたあとに、同じ向きに並んだペインを等分する | `SplitTree.swift`、`BaseTerminalController.swift` |
+| AppleScript | `split`に`spanning`を足し、スクリプトの`split`ではフォーカスを移さない | `macos/Ghostty.sdef`、`ScriptTerminal.swift` |
 | OSC 7501と状態表示 | 問い合わせへの返事、記録の保持、記録を読むC API、バーの表示、設定`agent-status-indicator`を足した | `src/termio/program_status.zig`、`src/termio/stream_handler.zig`、`include/ghostty.h`、`macos/Sources/Features/Agent Status/` |
 | specter-agents | 子のClaude Codeを分割ペインに起動するMCPサーバーを足した | `agents-mcp/` |
 | ビルドと更新の道具 | ビルド、改名、アイコンの差し替え、署名をまとめた`build-specter.sh`と、アプリとMCPサーバーをmainにそろえる`scripts/specter`を足した | `build-specter.sh`、`scripts/` |
 | GitHub Actions | 本家の`.github/workflows`の15ファイルを消した。本家のsecretsと配布先を前提にしているためである | `.github/workflows/` |
 | 文書と検証 | Specterの文書、AGENTS.mdのissueとPRの決まり、テストと検証の台本を足した | `docs/`、`AGENTS.md`、`macos/Tests/`、`.claude/skills/verify-specter/` |
+
+表の右の列で、`macos/`の下のSwiftのファイルなどは名前だけを書いた。どの名前も、ツリーの中で1つに決まる。
 
 `new_split_root`、分割の等分、状態表示のバー、AppleScriptの変更は、macOSのアプリにだけ実装してある。
 
