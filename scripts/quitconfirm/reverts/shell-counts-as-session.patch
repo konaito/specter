@@ -1,0 +1,12 @@
+# test: shellAloneIsNotRunning|shellsAndLoginAreIdle
+--- a/macos/Sources/Features/Quit Confirmation/ForegroundProcess.swift	
++++ b/macos/Sources/Features/Quit Confirmation/ForegroundProcess.swift	
+@@ -12,7 +12,7 @@ struct ForegroundProcess: Equatable {
+ 
+     var isShellOrLogin: Bool {
+         let base = name.hasPrefix("-") ? String(name.dropFirst()) : name
+-        return Self.idleNames.contains(base)
++        return false
+     }
+ 
+     static func members(ofGroup pgid: pid_t) -> [ForegroundProcess] {

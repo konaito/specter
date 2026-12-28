@@ -1,0 +1,11 @@
+# test: programBehindShellLeaderIsRunning
+--- a/macos/Sources/Features/Quit Confirmation/ForegroundProcess.swift	
++++ b/macos/Sources/Features/Quit Confirmation/ForegroundProcess.swift	
+@@ -37,6 +37,6 @@ struct ForegroundProcess: Equatable {
+     }
+ 
+     static func isSessionRunning(inGroup pgid: pid_t) -> Bool {
+-        members(ofGroup: pgid).contains { !$0.isShellOrLogin }
++        members(ofGroup: pgid).filter { $0.pid == pgid }.contains { !$0.isShellOrLogin }
+     }
+ }

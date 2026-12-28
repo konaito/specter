@@ -152,6 +152,15 @@ extension Ghostty {
             return Float(v)
         }
 
+        var confirmCloseSurface: ConfirmCloseSurface {
+            guard let config = self.config else { return .whenRunning }
+            var v: UnsafePointer<Int8>?
+            let key = "confirm-close-surface"
+            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return .whenRunning }
+            guard let ptr = v else { return .whenRunning }
+            return ConfirmCloseSurface(rawValue: String(cString: ptr)) ?? .whenRunning
+        }
+
         var notifyOnCommandFinish: NotifyOnCommandFinish {
             guard let config = self.config else { return .never }
             var v: UnsafePointer<Int8>?
@@ -905,6 +914,12 @@ extension Ghostty.Config {
             case .none: return false
             }
         }
+    }
+
+    enum ConfirmCloseSurface: String {
+        case never = "false"
+        case whenRunning = "true"
+        case always
     }
 
     enum NotifyOnCommandFinish: String {

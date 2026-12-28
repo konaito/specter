@@ -413,9 +413,6 @@ class AppDelegate: NSObject,
             }
         }
 
-        // If our app says we don't need to confirm, we can exit now.
-        if !ghostty.needsConfirmQuit { return .terminateNow }
-
         return terminate()
     }
 
@@ -1366,69 +1363,22 @@ extension AppDelegate: NSMenuItemValidation {
 // MARK: - Termination Flow
 
 extension AppDelegate {
+    @MainActor
     func terminate() -> NSApplication.TerminateReply {
-        let controllersNeedConfirmation = NSApplication.shared.windows
+        if QuitConfirmation.isConfirmed { return .terminateNow }
+        if QuitConfirmation.isPresenting { return .terminateCancel }
+
+        let surfaces = NSApplication.shared.windows
             .compactMap { $0.windowController as? BaseTerminalController }
-            .filter { !$0.windowCanBeClosedWithoutConfirmation() }
+            .flatMap { Array($0.surfaceTree) }
+        let mode = ghostty.config.confirmCloseSurface
+        let hasForegroundProcess = mode != .never && surfaces.contains { $0.hasForegroundProcess }
+        let needsConfirmQuit = surfaces.contains { $0.needsConfirmQuit }
 
-        guard !controllersNeedConfirmation.isEmpty else {
-            return .terminateNow
-        }
+        guard hasForegroundProcess || needsConfirmQuit else { return .terminateNow }
 
-        if controllersNeedConfirmation.count == 1 {
-            Task {
-                let response = await controllersNeedConfirmation[0].confirmCloseAsync(
-                    messageText: "Quit Ghostty?",
-                    informativeText: "The terminal still has a running process. If you quit, the process will be killed.",
-                    confirmButtonTitle: "Terminate",
-                )
-
-                if [.OK, .alertFirstButtonReturn].contains(response) {
-                    await NSApp.reply(toApplicationShouldTerminate: true)
-                } else {
-                    await NSApp.reply(toApplicationShouldTerminate: false)
-                }
-            }
-
-            return .terminateLater
-        } else {
-            let alert = NSAlert.reviewWindowsAlert(
-                messageText: "You have \(controllersNeedConfirmation.count) windows with running processes. Do you want to review these windows before quitting?"
-            )
-
-            switch alert.runModal() {
-            case .alertFirstButtonReturn:
-                reviewWindows(controllersNeedConfirmation)
-                return .terminateLater
-            case .alertSecondButtonReturn:
-                return .terminateNow
-            default:
-                return .terminateCancel
-            }
-        }
-    }
-
-    private func reviewWindows(_ controllers: [BaseTerminalController]) {
-        Task {
-            for controller in controllers {
-                let response = await controller.confirmCloseAsync(
-                    messageText: "Quit Ghostty?",
-                    informativeText: "The terminal still has a running process. If you quit, the process will be killed.",
-                    confirmButtonTitle: "Terminate",
-                )
-
-                if [.OK, .alertFirstButtonReturn].contains(response) {
-                    // Close this window and until next review is cancelled
-                    await controller.window?.close()
-                    continue
-                } else {
-                    await NSApp.reply(toApplicationShouldTerminate: false)
-                    // Cancel the review
-                    return
-                }
-            }
-            await NSApp.reply(toApplicationShouldTerminate: true)
-        }
+        QuitConfirmation(hasRunningSession: hasForegroundProcess || mode != .always).presentThenTerminate()
+        return .terminateCancel
     }
 }
 

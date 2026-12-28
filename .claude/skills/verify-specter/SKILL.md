@@ -19,7 +19,7 @@ Specter の独自部分（`git log --author=konaito` の差分）を確かめる
 ## Launch
 
 ```bash
-.claude/skills/verify-specter/scripts/run.sh [--out DIR] [--skip mcp,revert,drive,splits,splits-revert,agentstatus,agentstatus-revert] [--with zig]
+.claude/skills/verify-specter/scripts/run.sh [--out DIR] [--skip mcp,revert,drive,splits,splits-revert,agentstatus,agentstatus-revert,quitconfirm,quitconfirm-revert] [--with zig]
 ```
 
 - `--out` を省くと `<本体の checkout>/artifacts/verify-specter/<ブランチ>-<時刻>/` に置く。
@@ -37,6 +37,8 @@ Specter の独自部分（`git log --author=konaito` の差分）を確かめる
 | splits-revert | scripts/splits_revert.sh | scripts/splittree/reverts.sh が 0（逆パッチ3件それぞれで対応するテストが落ちる） |
 | agentstatus | scripts/agentstatus.sh | scripts/agentstatus/test.sh（状態ファイルの読み取り、照合、色と優先順位の Swift Testing を swiftc で回す）が 0 |
 | agentstatus-revert | scripts/agentstatus_revert.sh | scripts/agentstatus/reverts.sh が 0（逆パッチ9件それぞれで対応するテストが落ち、戻すと全部通る）。`agentstatus-revert/revert-check.tsv` が全部 yes |
+| quitconfirm | scripts/quitconfirm.sh | scripts/quitconfirm/test.sh（終了の確認のキー操作と、動いているプロセスの判定を swiftc で回す）が 0 |
+| quitconfirm-revert | scripts/quitconfirm_revert.sh | scripts/quitconfirm/reverts.sh が 0（逆パッチ4件それぞれで対応するテストが落ち、戻すと全部通る） |
 | zig-new-split-root | scripts/zig_new_split_root.sh | `--with zig` のときだけ。`zig build test -Dtest-filter=new_split_root` が 0 |
 | zig-program-status | scripts/zig_program_status.sh | `--with zig` のときだけ。OSC 7501 の記録と C の enum の Zig テストが 0 |
 
@@ -90,6 +92,10 @@ run.sh は最後に自分で呼ぶ。消すのは mcp-drive が作った `verify
 | scripts/zig_new_split_root.sh | `zig_new_split_root.sh` Zig 側のテスト（重い） |
 | scripts/agentstatus.sh | `agentstatus.sh` エージェントの状態の Swift のテスト |
 | scripts/agentstatus_revert.sh | `OUT=<dir> agentstatus_revert.sh` エージェントの状態の逆パッチ |
+| scripts/quitconfirm.sh | `quitconfirm.sh` 終了の確認のテスト |
+| scripts/quitconfirm_revert.sh | `OUT=<dir> quitconfirm_revert.sh` 終了の確認の逆パッチ |
+| scripts/quit_confirm_live.py | `python3 quit_confirm_live.py --out <dir> [--app <.app>] [--claude]` 試験用 bundle に終了を頼み、ダイアログの出方を AX で判定する（features/quit-confirm.md） |
+| scripts/quit_drive.swift | quit_confirm_live.py が swiftc で組む。試験用 bundle だけに終了の要求とボタン操作を送る |
 | scripts/zig_program_status.sh | `zig_program_status.sh` OSC 7501 の記録の Zig テスト（重い） |
 | scripts/agent_live.py | `uv run --with pillow --with numpy agent_live.py --pid <pid> --out <dir> [--phases osc94,osc7501,files,faults,multi,claude,claude-steps,monitor,disabled] [--claude <claude の実行ファイル>]` 試験用 bundle のペインに OSC と状態ファイルを入れ、撮影とログでバーを判定する（features/agent-status.md） |
 | scripts/agent_hooks_live.py | `uv run --with pillow --with numpy agent_hooks_live.py --pid <pid> --out <dir> --hooks-repo <claude-config の worktree> [--claude <claude の実行ファイル>] [--scenes ...] [--real-max N] [--fake-close-check] [--stop-hook-delay 秒]` 本物の claude に claude-config の hook を入れて試験用 bundle のペインで動かし、hook の状態ファイルと 7501 の両方からバーを判定する（features/agent-status.md の「hook との通し」） |
