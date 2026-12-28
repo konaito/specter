@@ -42,6 +42,18 @@ final class QuitConfirmation {
         }
     }
 
+    func filterKeyDown(_ event: NSEvent) -> NSEvent? {
+        switch Self.keyAction(keyCode: event.keyCode, modifiers: event.modifierFlags, isRepeat: event.isARepeat) {
+        case .cancel:
+            cancelButton.performClick(nil)
+            return nil
+        case .ignore:
+            return nil
+        case .passThrough:
+            return event
+        }
+    }
+
     /// AppKit kills the app without asking when `terminate:` arrives while
     /// `applicationShouldTerminate` is still running, so the dialog must open after it returns.
     func presentThenTerminate() {
@@ -56,17 +68,7 @@ final class QuitConfirmation {
     }
 
     func runModal() -> Bool {
-        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [cancelButton] event in
-            switch Self.keyAction(keyCode: event.keyCode, modifiers: event.modifierFlags, isRepeat: event.isARepeat) {
-            case .cancel:
-                cancelButton.performClick(nil)
-                return nil
-            case .ignore:
-                return nil
-            case .passThrough:
-                return event
-            }
-        }
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { self.filterKeyDown($0) }
         defer { monitor.map(NSEvent.removeMonitor) }
 
         return alert.runModal() == .alertSecondButtonReturn

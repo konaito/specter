@@ -43,7 +43,8 @@ for patch in "$PATCH_DIR"/*.patch; do
   rc=$?
   restore
   if [ "$rc" = 2 ]; then echo "$name: build failed (see $LOG_DIR/$name.reverted.log)" >&2; exit 2; fi
-  ok=no; [ "$rc" != 0 ] && ok=yes
+  if [ "$rc" != 0 ] && [ "$rc" != 1 ]; then echo "$name: tests crashed with $rc (see $LOG_DIR/$name.reverted.log)" >&2; exit 2; fi
+  ok=no; [ "$rc" = 1 ] && ok=yes
   [ "$ok" = yes ] || rc_all=1
   printf '%s\t%s\t%s\t%s\n' "$name" "$filter" "$rc" "$ok" >> "$LOG_DIR/revert-check.tsv"
 done

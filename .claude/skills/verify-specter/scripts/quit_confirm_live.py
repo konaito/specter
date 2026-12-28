@@ -73,6 +73,8 @@ def ask_quit(pid):
     drive("quit", pid)
     for _ in range(20):
         time.sleep(0.2)
+        if in_front(pid):
+            return "came-to-front"
         if not alive(pid):
             return "exited"
         if f"text: {TITLE}" in drive("buttons", pid):
@@ -88,6 +90,10 @@ def press(pid, title):
         if not alive(pid):
             return "exited"
     return "alive"
+
+
+def in_front(pid):
+    return sh("lsappinfo", "info", "-only", "pid", sh("lsappinfo", "front")).endswith(f"={pid}")
 
 
 def check(name, got, want):
