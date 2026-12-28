@@ -150,6 +150,11 @@ extension Ghostty {
             return ghostty_surface_needs_confirm_quit(surface)
         }
 
+        var hasForegroundProcess: Bool {
+            guard !processExited, let pgid = surfaceModel?.foregroundPID else { return false }
+            return ForegroundProcess.isSessionRunning(inGroup: pid_t(pgid))
+        }
+
         // Returns true if the process in this surface has exited.
         var processExited: Bool {
             guard let surface = self.surface else { return true }

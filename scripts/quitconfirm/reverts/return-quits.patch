@@ -1,0 +1,32 @@
+# test: returnCancels|keypadEnterCancels
+--- a/macos/Sources/Features/Quit Confirmation/QuitConfirmation.swift	
++++ b/macos/Sources/Features/Quit Confirmation/QuitConfirmation.swift	
+@@ -26,18 +26,14 @@ final class QuitConfirmation {
+             ? "動いているセッションがあります。アプリを終了すると、動いているセッションも止まります。"
+             : "アプリを終了すると、開いているセッションもすべて終わります。"
+ 
+-        cancelButton = alert.addButton(withTitle: "キャンセル")
+-        cancelButton.keyEquivalent = "\r"
+         quitButton = alert.addButton(withTitle: "終了")
+-        quitButton.keyEquivalent = ""
+-        quitButton.hasDestructiveAction = true
+-        alert.window.initialFirstResponder = cancelButton
++        cancelButton = alert.addButton(withTitle: "キャンセル")
+     }
+ 
+     static func keyAction(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, isRepeat: Bool) -> KeyAction {
+         if isRepeat || modifiers.contains(.command) { return .ignore }
+         switch keyCode {
+-        case returnKey, keypadEnterKey, escapeKey: return .cancel
++        case escapeKey: return .cancel
+         default: return .passThrough
+         }
+     }
+@@ -71,6 +67,6 @@ final class QuitConfirmation {
+         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { self.filterKeyDown($0) }
+         defer { monitor.map(NSEvent.removeMonitor) }
+ 
+-        return alert.runModal() == .alertSecondButtonReturn
++        return alert.runModal() == .alertFirstButtonReturn
+     }
+ }

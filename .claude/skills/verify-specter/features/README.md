@@ -30,6 +30,7 @@
 - [全高の列を足す ctrl+d](./new-split-root.md): new_split_root
 - [AppleScript の split のフォーカス](./script-split-focus.md): spawn_child の split で新しいペインにフォーカスを移さない（窓が要る、試験用 bundle）
 - [進捗バーのエージェントの状態](./agent-status.md): OSC 7501 と状態ファイルから、ペインの上端のバーに Claude Code の状態を色と動きで出す（単体テストと逆パッチは run.sh、見た目は試験用 bundle）
+- [終了の確認](./quit-confirm.md): 動いているセッションがあるときの終了のダイアログ（キーと判定は run.sh、実物は試験用 bundle）
 
 ## この台本で確かめられないもの
 

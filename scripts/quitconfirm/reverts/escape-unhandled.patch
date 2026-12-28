@@ -1,0 +1,12 @@
+# test: escapeCancels
+--- a/macos/Sources/Features/Quit Confirmation/QuitConfirmation.swift	
++++ b/macos/Sources/Features/Quit Confirmation/QuitConfirmation.swift	
+@@ -37,7 +37,7 @@ final class QuitConfirmation {
+     static func keyAction(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, isRepeat: Bool) -> KeyAction {
+         if isRepeat || modifiers.contains(.command) { return .ignore }
+         switch keyCode {
+-        case returnKey, keypadEnterKey, escapeKey: return .cancel
++        case returnKey, keypadEnterKey: return .cancel
+         default: return .passThrough
+         }
+     }

@@ -1,6 +1,6 @@
 #!/bin/bash
 # verify-specter の全手順を順に走らせる。どれかが落ちても最後まで走らせ、落ちた数を終了コードにする。
-# 使い方: run.sh [--out DIR] [--skip mcp,revert,drive,splits,splits-revert,agentstatus,agentstatus-revert] [--with zig]
+# 使い方: run.sh [--out DIR] [--skip mcp,revert,drive,splits,splits-revert,agentstatus,agentstatus-revert,quitconfirm,quitconfirm-revert] [--with zig]
 source "$(dirname "$0")/lib.sh"
 S="$(cd "$(dirname "$0")" && pwd)"
 OUT=""; SKIP=""; WITH=""
@@ -25,6 +25,8 @@ skip splits        || step splits "$S/splits.sh" || failed=$((failed+1))
 skip splits-revert || step splits-revert "$S/splits_revert.sh" || failed=$((failed+1))
 skip agentstatus   || step agentstatus "$S/agentstatus.sh" || failed=$((failed+1))
 skip agentstatus-revert || step agentstatus-revert "$S/agentstatus_revert.sh" || failed=$((failed+1))
+skip quitconfirm   || step quitconfirm "$S/quitconfirm.sh" || failed=$((failed+1))
+skip quitconfirm-revert || step quitconfirm-revert "$S/quitconfirm_revert.sh" || failed=$((failed+1))
 case "$WITH" in
   *",zig,"*)
     step zig-new-split-root "$S/zig_new_split_root.sh" || failed=$((failed+1))
